@@ -175,6 +175,14 @@ def flight_plan_destination(block: list[str]) -> str | None:
     return None
 
 
+def flight_plan_aircraft_type(block: list[str]) -> str | None:
+    for line in block:
+        if line.startswith("$FP"):
+            fields = line.split(":")
+            return fields[3] if len(fields) > 3 else None
+    return None
+
+
 def block_callsign(block: list[str]) -> str:
     for line in block:
         if line.startswith("@N:"):
@@ -233,17 +241,20 @@ def next_squawk(used: set[str]) -> str:
     raise ValueError("Brak wolnych kodów transpondera dla kolejnych przylotów.")
 
 
-def next_callsign(used: set[str]) -> str:
+def next_callsign(used: set[str], aircraft_type: str | None) -> str:
     while True:
-        prefix = random.choice(AIRLINE_PREFIXES)
-        suffix_style = random.randrange(3)
-        if suffix_style == 0:
-            suffix = f"{random.randint(100, 999)}"
-        elif suffix_style == 1:
-            suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
+        if aircraft_type == "PA34/L":
+            callsign = "SP" + "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=3))
         else:
-            suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
-        callsign = prefix + suffix
+            prefix = random.choice(AIRLINE_PREFIXES)
+            suffix_style = random.randrange(3)
+            if suffix_style == 0:
+                suffix = f"{random.randint(100, 999)}"
+            elif suffix_style == 1:
+                suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
+            else:
+                suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
+            callsign = prefix + suffix
         if callsign not in used:
             used.add(callsign)
             return callsign
@@ -257,7 +268,9 @@ def make_arrival(
 ) -> list[str]:
     result = list(source)
     source_callsign = block_callsign(source)
-    callsign = next_callsign(used_callsigns)
+    callsign = next_callsign(
+        used_callsigns, flight_plan_aircraft_type(source)
+    )
     result = replace_identifier(result, source_callsign, callsign)
 
     squawk = next_squawk(used_squawks)
