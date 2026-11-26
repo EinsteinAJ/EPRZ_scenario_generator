@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 AIRPORT = "EPRZ"
+AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "GTI", "CVK", "SEU")
 BUILTIN_TEMPLATE = """\
 PSEUDOPILOT:ALL
 
@@ -234,8 +235,15 @@ def next_squawk(used: set[str]) -> str:
 
 def next_callsign(used: set[str]) -> str:
     while True:
-        callsign = "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=3))
-        callsign += f"{random.randint(1, 999):03d}"
+        prefix = random.choice(AIRLINE_PREFIXES)
+        suffix_style = random.randrange(3)
+        if suffix_style == 0:
+            suffix = f"{random.randint(100, 999)}"
+        elif suffix_style == 1:
+            suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
+        else:
+            suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
+        callsign = prefix + suffix
         if callsign not in used:
             used.add(callsign)
             return callsign
