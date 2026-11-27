@@ -413,13 +413,21 @@ def run_gui() -> None:
     root = tk.Tk()
     root.title("Generator scenariuszy EPRZ")
     root.resizable(False, False)
+    resource_directory = Path(
+        getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)
+    )
+    root.iconbitmap(str(resource_directory / "generator.ico"))
 
     frame = ttk.Frame(root, padding=16)
     frame.grid(sticky="nsew")
 
     arrivals_var = tk.StringVar(value="6")
-    interval_var = tk.StringVar(value="5")
-    default_output = application_directory() / "EPRZ_TWR_3_27_generated.txt"
+    interval_var = tk.StringVar(value="2")
+    default_output = (
+        application_directory()
+        / "example"
+        / "EPRZ_TWR_27_generated.txt"
+    )
     output_var = tk.StringVar(value=str(default_output))
 
     ttk.Label(frame, text="Liczba przylotów:").grid(
@@ -484,6 +492,7 @@ def run_gui() -> None:
                 return
 
             scenario = generate_scenario(BUILTIN_TEMPLATE, arrival_count, interval)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(scenario, encoding="utf-8")
         except (OSError, ValueError) as error:
             messagebox.showerror(
