@@ -3,11 +3,12 @@
 import argparse
 import random
 import re
+import sys
 from pathlib import Path
 
 
 AIRPORT = "EPRZ"
-AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "GTI", "CVK", "SEU")
+AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "SEU", "BAW")
 BUILTIN_TEMPLATE = """\
 PSEUDOPILOT:ALL
 
@@ -399,7 +400,119 @@ def prompt_integer(label: str, default: int, minimum: int) -> int:
         return number
 
 
+def application_directory() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def run_gui() -> None:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    root = tk.Tk()
+    root.title("Generator scenariuszy EPRZ")
+    root.resizable(False, False)
+
+    frame = ttk.Frame(root, padding=16)
+    frame.grid(sticky="nsew")
+
+    arrivals_var = tk.StringVar(value="6")
+    interval_var = tk.StringVar(value="5")
+    default_output = application_directory() / "EPRZ_TWR_3_27_generated.txt"
+    output_var = tk.StringVar(value=str(default_output))
+
+    ttk.Label(frame, text="Liczba przylotów:").grid(
+        row=0, column=0, sticky="w", padx=(0, 12), pady=5
+    )
+    ttk.Entry(frame, textvariable=arrivals_var, width=12).grid(
+        row=0, column=1, sticky="w", pady=5
+    )
+    ttk.Label(frame, text="Odstęp (minuty):").grid(
+        row=1, column=0, sticky="w", padx=(0, 12), pady=5
+    )
+    ttk.Entry(frame, textvariable=interval_var, width=12).grid(
+        row=1, column=1, sticky="w", pady=5
+    )
+
+    ttk.Label(frame, text="Plik wynikowy:").grid(
+        row=2, column=0, sticky="w", padx=(0, 12), pady=5
+    )
+    ttk.Entry(frame, textvariable=output_var, width=42).grid(
+        row=2, column=1, sticky="ew", pady=5
+    )
+
+    def choose_output() -> None:
+        current_output = Path(output_var.get().strip() or default_output)
+        selected = filedialog.asksaveasfilename(
+            parent=root,
+            title="Zapisz scenariusz jako",
+            initialdir=str(current_output.parent),
+            initialfile=current_output.name,
+            defaultextension=".txt",
+            filetypes=(("Pliki tekstowe", "*.txt"), ("Wszystkie pliki", "*.*")),
+        )
+        if selected:
+            output_var.set(selected)
+
+    ttk.Button(frame, text="Zapisz jako...", command=choose_output).grid(
+        row=2, column=2, padx=(8, 0), pady=5
+    )
+
+    def generate() -> None:
+        try:
+            arrival_count = int(arrivals_var.get())
+            interval = int(interval_var.get())
+            if arrival_count < 0:
+                raise ValueError("Liczba przylotów nie może być ujemna.")
+            if interval < 1:
+                raise ValueError("Odstęp musi wynosić co najmniej 1 minutę.")
+
+            output_value = output_var.get().strip()
+            if not output_value:
+                choose_output()
+                output_value = output_var.get().strip()
+                if not output_value:
+                    return
+
+            output_path = Path(output_value)
+            if output_path.exists() and not messagebox.askyesno(
+                "Plik już istnieje",
+                f"Czy nadpisać plik?\n{output_path}",
+                parent=root,
+            ):
+                return
+
+            scenario = generate_scenario(BUILTIN_TEMPLATE, arrival_count, interval)
+            output_path.write_text(scenario, encoding="utf-8")
+        except (OSError, ValueError) as error:
+            messagebox.showerror(
+                "Nie udało się wygenerować scenariusza",
+                str(error),
+                parent=root,
+            )
+            return
+
+        messagebox.showinfo(
+            "Gotowe",
+            (
+                f"Zapisano scenariusz:\n{output_path}\n\n"
+                f"Przyloty: {arrival_count}, odstęp: {interval} min"
+            ),
+            parent=root,
+        )
+
+    ttk.Button(frame, text="Generuj scenariusz", command=generate).grid(
+        row=3, column=1, sticky="e", pady=(14, 0)
+    )
+    root.mainloop()
+
+
 def main() -> None:
+    if len(sys.argv) == 1:
+        run_gui()
+        return
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, help="Ścieżka do pliku scenariusza")
     parser.add_argument("--arrivals", type=int, help="Liczba przylotów")
