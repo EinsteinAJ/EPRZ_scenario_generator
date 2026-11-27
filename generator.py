@@ -80,7 +80,7 @@ REQALT:VELAX:15000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
-@N:RYR482G:4503:1:49.8951671:20.6764375:15000:0:948:0
+@N:RYR482G:4503:1:49.8536806:20.0250742:15000:0:1040:0
 $FPRYR482G:*A:I:B738/M:420:EGSS:::37000:EPRZ:00:00:0:0::/V:CLN P44 RATLO M197 REDFA L620 TACHA DCT KUMER DCT LASIS L986 LUXAR
 SIMDATA:RYR482G:*:*:20:1:0.010
 $ROUTE:LUXAR RZ729 RZ731 RINLI RZ744 RZ778 RZW40 ILS27
@@ -241,6 +241,30 @@ def next_squawk(used: set[str]) -> str:
     raise ValueError("Brak wolnych kodów transpondera dla kolejnych przylotów.")
 
 
+def ensure_unique_squawks(blocks: list[list[str]]) -> list[list[str]]:
+    used_squawks = identifiers(blocks, 2)
+    seen_squawks = set()
+    result = []
+    for block in blocks:
+        updated_block = list(block)
+        for index, line in enumerate(updated_block):
+            if not line.startswith("@N:"):
+                continue
+            fields = line.split(":")
+            if len(fields) <= 2:
+                break
+
+            squawk = fields[2]
+            if squawk != "1000" and squawk in seen_squawks:
+                fields[2] = next_squawk(used_squawks)
+                updated_block[index] = ":".join(fields)
+                squawk = fields[2]
+            seen_squawks.add(squawk)
+            break
+        result.append(updated_block)
+    return result
+
+
 def next_callsign(used: set[str], aircraft_type: str | None) -> str:
     while True:
         if aircraft_type == "PA34/L":
@@ -284,6 +308,32 @@ def make_arrival(
     return set_block_start(result, start_minute)
 
 
+def shuffled_profile_order(arrivals: list[list[str]]) -> list[int]:
+    non_rnav_profiles = [
+        index
+        for index, block in enumerate(arrivals)
+        if flight_plan_aircraft_type(block) != "PA34/L"
+    ]
+    rnav_profiles = [
+        index
+        for index, block in enumerate(arrivals)
+        if flight_plan_aircraft_type(block) == "PA34/L"
+    ]
+    if not non_rnav_profiles:
+        raise ValueError("Potrzebny jest co najmniej jeden profil inny niż PA34/L.")
+
+    random.shuffle(non_rnav_profiles)
+    if not rnav_profiles:
+        return non_rnav_profiles
+
+    first_profiles = (non_rnav_profiles * 3)[:3]
+    remaining_profiles = [
+        index for index in range(len(arrivals)) if index not in first_profiles
+    ]
+    random.shuffle(remaining_profiles)
+    return first_profiles + remaining_profiles
+
+
 def generate_scenario(text: str, arrival_count: int, interval: int) -> str:
     if arrival_count < 0:
         raise ValueError("Liczba przylotów nie może być ujemna.")
@@ -299,8 +349,12 @@ def generate_scenario(text: str, arrival_count: int, interval: int) -> str:
     used_callsigns = identifiers(blocks, 1)
     used_squawks = identifiers(blocks, 2)
     generated_arrivals = []
+    profile_order = []
     for index in range(arrival_count):
-        profile_index = index % len(arrivals)
+        if not profile_order or index % len(profile_order) == 0:
+            profile_order = shuffled_profile_order(arrivals)
+        position_in_cycle = index % len(profile_order)
+        profile_index = profile_order[position_in_cycle]
         generated_arrivals.append(
             make_arrival(
                 arrivals[profile_index],
@@ -322,6 +376,7 @@ def generate_scenario(text: str, arrival_count: int, interval: int) -> str:
     if not inserted_arrivals:
         output_blocks.extend(generated_arrivals)
 
+    output_blocks = ensure_unique_squawks(output_blocks)
     output_lines = header[:]
     for block in output_blocks:
         output_lines.extend(block)
