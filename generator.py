@@ -310,11 +310,12 @@ def ensure_unique_squawks(blocks: list[list[str]]) -> list[list[str]]:
                 break
 
             squawk = fields[2]
-            if squawk != "1000" and squawk in seen_squawks:
+            if squawk not in {"0000", "1000"} and squawk in seen_squawks:
                 fields[2] = next_squawk(used_squawks)
                 updated_block[index] = ":".join(fields)
                 squawk = fields[2]
-            seen_squawks.add(squawk)
+            if squawk not in {"0000", "1000"}:
+                seen_squawks.add(squawk)
             break
         result.append(updated_block)
     return result
@@ -354,7 +355,7 @@ def make_flight(
     )
     result = replace_identifier(result, source_callsign, callsign)
 
-    squawk = next_squawk(used_squawks)
+    squawk = next_squawk(used_squawks) if start_minute is not None else "0000"
     for index, line in enumerate(result):
         if line.startswith("@N:"):
             fields = line.split(":")
