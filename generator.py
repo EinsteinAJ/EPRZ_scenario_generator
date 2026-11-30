@@ -8,6 +8,14 @@ from pathlib import Path
 
 
 AIRPORT = "EPRZ"
+AIRPORT_LONGITUDES = {
+    "EPRZ": 22.019,
+    "EGSS": 0.235,
+    "EDDB": 13.503,
+    "EDDM": 11.786,
+    "EPWA": 20.967,
+    "RKSI": 126.451,
+}
 AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "SEU", "BAW")
 AIRCRAFT_CODE_CATEGORIES = {
     "B738": "C",
@@ -28,27 +36,16 @@ PARKING_STANDS = (
     ("APRON3-3", 50.1143444, 22.0262333, "D", 0),
     ("APRON3-4", 50.1142917, 22.0253083, "E", 0),
     ("APRON3-5", 50.1142306, 22.0243278, "E", 0),
-    ("APRON3-7", 50.1120972, 22.0287194, "E", 0),
+    ("APRON3-7", 50.1120972, 22.0287194, "E", 2048),
     ("APRON3-15", 50.1143833, 22.0233333, "E", 0),
     ("APRON2-21", 50.1128472, 22.0080889, "C", 0),
     ("APRON2-22", 50.1128194, 22.0089028, "E", 0),
     ("APRON2-23", 50.1128083, 22.0099167, "E", 0),
     ("APRON2-24", 50.1126917, 22.0109972, "C", 0),
     ("APRON2-25", 50.1126833, 22.0115639, "C", 0),
-    ("APRON2-27", 50.1121806, 22.0137028, "F", 0),
-    ("APRON2-27N", 50.1126722, 22.0134778, "C", 1024),
-    ("APRON2-27S", 50.1122694, 22.0134667, "C", 0),
-    ("APRON2-28", 50.1121528, 22.0157639, "F", 0),
-    ("APRON2-28N", 50.1126389, 22.0160194, "C", 1024),
-    ("APRON2-28S", 50.1122361, 22.0160083, "C", 0),
 )
-PARKING_STAND_CONFLICTS = (
-    ("APRON2-27", "APRON2-27N"),
-    ("APRON2-27", "APRON2-27S"),
-    ("APRON2-28", "APRON2-28N"),
-    ("APRON2-28", "APRON2-28S"),
-)
-MAX_DEPARTURES = 16
+MAX_DEPARTURES = len(PARKING_STANDS)
+MAX_LARGE_AIRCRAFT = 3
 BUILTIN_TEMPLATE = """\
 PSEUDOPILOT:ALL
 
@@ -216,6 +213,17 @@ def flight_plan_destination(block: list[str]) -> str | None:
     return None
 
 
+def departure_exit_point(block: list[str]) -> str:
+    for line in block:
+        if line.startswith("$ROUTE:"):
+            route_points = line.partition(":")[2].split()
+            for point in route_points:
+                if not point.startswith("RZ"):
+                    return point
+            raise ValueError("Trasa odlotu nie zawiera punktu wyjścia z TMA.")
+    raise ValueError("Blok odlotu nie zawiera trasy.")
+
+
 def flight_plan_aircraft_type(block: list[str]) -> str | None:
     for line in block:
         if line.startswith("$FP"):
@@ -236,6 +244,48 @@ def aircraft_category(block: list[str]) -> str:
         raise ValueError(
             f"Brak klasy ICAO dla typu samolotu {aircraft_code}."
         ) from error
+
+
+def set_departure_flight_level(
+    block: list[str], wrong_level_probability: int
+) -> list[str]:
+    destination = flight_plan_destination(block)
+    if destination not in AIRPORT_LONGITUDES:
+        raise ValueError(
+            f"Brak współrzędnych lotniska docelowego {destination}, "
+            "nie można określić prawidłowej parzystości poziomu lotu."
+        )
+
+    eastbound = AIRPORT_LONGITUDES[destination] > AIRPORT_LONGITUDES[AIRPORT]
+    result = list(block)
+    for index, line in enumerate(result):
+        if not line.startswith("$FP"):
+            continue
+        fields = line.split(":")
+        if len(fields) <= 9:
+            raise ValueError("Plan lotu nie zawiera poziomu i lotniska docelowego.")
+        try:
+            flight_level = int(fields[8])
+        except ValueError as error:
+            raise ValueError(
+                f"Nieprawidłowy poziom lotu w planie: {fields[8]}."
+            ) from error
+        if flight_level % 1000:
+            raise ValueError(
+                f"Poziom lotu musi być podany w pełnych tysiącach stóp: "
+                f"{fields[8]}."
+            )
+
+        has_odd_thousands = (flight_level // 1000) % 2 == 1
+        if has_odd_thousands != eastbound:
+            flight_level += 1000
+        if random.random() < wrong_level_probability / 100:
+            flight_level += 1000
+
+        fields[8] = str(flight_level)
+        result[index] = ":".join(fields)
+        return result
+    raise ValueError("Blok odlotu nie zawiera planu lotu.")
 
 
 def block_callsign(block: list[str]) -> str:
@@ -373,45 +423,129 @@ def make_flight(
     return set_block_start(result, start_minute)
 
 
-def select_parking_stands(
+def assign_departure_profiles(
+    departures: list[list[str]],
     departure_count: int,
-) -> list[tuple[str, float, float, str, int]]:
-    if departure_count > MAX_DEPARTURES:
-        raise ValueError(
-            f"Maksymalnie można wygenerować {MAX_DEPARTURES} odlotów "
-            "z uwzględnieniem dostępności stanowisk."
-        )
+) -> list[tuple[tuple[str, float, float, str, int], list[str]]]:
     if departure_count == 0:
         return []
 
-    stands = list(PARKING_STANDS)
-    random.shuffle(stands)
-    conflicts = {frozenset(pair) for pair in PARKING_STAND_CONFLICTS}
-    selected: list[tuple[str, float, float, str, int]] = []
+    category_ranks = {category: index for index, category in enumerate("ABCDEF")}
+    profiles_by_exit: dict[str, list[list[str]]] = {}
+    for profile in departures:
+        exit_point = departure_exit_point(profile)
+        profiles_by_exit.setdefault(exit_point, []).append(profile)
+    if not profiles_by_exit:
+        raise ValueError("Brak dostępnych punktów wylotu z TMA w profilach odlotów.")
 
-    def find_selection(index: int) -> bool:
-        if len(selected) == departure_count:
-            return True
-        if len(selected) + len(stands) - index < departure_count:
-            return False
+    exit_points = list(profiles_by_exit)
+    random.shuffle(exit_points)
+    if departure_count < len(exit_points):
+        exit_points = exit_points[:departure_count]
 
-        stand = stands[index]
+    large_exit_points = {
+        exit_point
+        for exit_point, profiles in profiles_by_exit.items()
         if all(
-            frozenset((stand[0], selected_stand[0])) not in conflicts
-            for selected_stand in selected
-        ):
-            selected.append(stand)
-            if find_selection(index + 1):
-                return True
-            selected.pop()
-        return find_selection(index + 1)
-
-    if not find_selection(0):
-        raise ValueError(
-            f"Nie można przydzielić {departure_count} odlotów "
-            "do dostępnych stanowisk bez kolizji."
+            category_ranks[aircraft_category(profile)] >= category_ranks["D"]
+            for profile in profiles
         )
-    return selected
+    }
+    exit_counts = {exit_point: 0 for exit_point in profiles_by_exit}
+    for exit_point in exit_points:
+        exit_counts[exit_point] = 1
+
+    large_count = sum(exit_counts[point] for point in large_exit_points)
+    if large_count > MAX_LARGE_AIRCRAFT:
+        raise ValueError(
+            "Liczba różnych punktów wylotu wymagałaby przekroczenia limitu "
+            f"{MAX_LARGE_AIRCRAFT} dużych samolotów."
+        )
+
+    remaining = departure_count - sum(exit_counts.values())
+    while remaining:
+        eligible_exit_points = [
+            point
+            for point in profiles_by_exit
+            if point not in large_exit_points
+            or large_count < MAX_LARGE_AIRCRAFT
+        ]
+        if not eligible_exit_points:
+            raise ValueError(
+                f"Nie można wygenerować więcej niż {MAX_LARGE_AIRCRAFT} "
+                "dużych samolotów."
+            )
+        lowest_count = min(exit_counts[point] for point in eligible_exit_points)
+        least_used = [
+            point
+            for point in eligible_exit_points
+            if exit_counts[point] == lowest_count
+        ]
+        selected_exit = random.choice(least_used)
+        exit_counts[selected_exit] += 1
+        if selected_exit in large_exit_points:
+            large_count += 1
+        remaining -= 1
+
+    selected_profiles = []
+    large_count = 0
+    for exit_point, count in exit_counts.items():
+        for _ in range(count):
+            profile_options = profiles_by_exit[exit_point]
+            if large_count >= MAX_LARGE_AIRCRAFT:
+                profile_options = [
+                    profile
+                    for profile in profile_options
+                    if category_ranks[aircraft_category(profile)]
+                    < category_ranks["D"]
+                ]
+            if not profile_options:
+                raise ValueError(
+                    "Brak profilu samolotu zgodnego z rozkładem punktów "
+                    "wylotu i limitem dużych samolotów."
+                )
+            profile = random.choice(profile_options)
+            selected_profiles.append(profile)
+            if category_ranks[aircraft_category(profile)] >= category_ranks["D"]:
+                large_count += 1
+
+    random.shuffle(selected_profiles)
+    selected_profiles.sort(
+        key=lambda profile: category_ranks[aircraft_category(profile)],
+        reverse=True,
+    )
+    assignments: list[
+        tuple[tuple[str, float, float, str, int], list[str]]
+    ] = []
+
+    def assign_stands(index: int) -> bool:
+        if index == len(selected_profiles):
+            return True
+
+        profile = selected_profiles[index]
+        profile_rank = category_ranks[aircraft_category(profile)]
+        used_stands = [stand for stand, _ in assignments]
+        compatible_stands = [
+            stand
+            for stand in PARKING_STANDS
+            if category_ranks[stand[3]] >= profile_rank
+            and all(stand[0] != used[0] for used in used_stands)
+        ]
+        random.shuffle(compatible_stands)
+        for stand in compatible_stands:
+            assignments.append((stand, profile))
+            if assign_stands(index + 1):
+                return True
+            assignments.pop()
+        return False
+
+    if not assign_stands(0):
+        raise ValueError(
+            "Nie można przypisać zbalansowanych tras do dostępnych stanowisk "
+            "z zachowaniem ograniczeń."
+        )
+    random.shuffle(assignments)
+    return assignments
 
 
 def shuffled_profile_order(
@@ -452,6 +586,7 @@ def generate_scenario(
     arrival_count: int,
     interval: int,
     departure_count: int = 0,
+    wrong_level_probability: int = 10,
 ) -> str:
     if arrival_count < 0:
         raise ValueError("Liczba przylotów nie może być ujemna.")
@@ -459,6 +594,8 @@ def generate_scenario(
         raise ValueError("Odstęp między przylotami musi wynosić co najmniej 1 minutę.")
     if departure_count < 0:
         raise ValueError("Liczba odlotów nie może być ujemna.")
+    if not 0 <= wrong_level_probability <= 100:
+        raise ValueError("Prawdopodobieństwo błędnego poziomu musi wynosić 0–100%.")
 
     header, blocks = split_scenario(text)
     arrivals = [block for block in blocks if flight_plan_destination(block) == AIRPORT]
@@ -493,25 +630,12 @@ def generate_scenario(
             )
         )
 
-    parking_stands = select_parking_stands(departure_count)
-    category_ranks = {category: index for index, category in enumerate("ABCDEF")}
-    for stand_name, latitude, longitude, max_category, heading in parking_stands[
-        :departure_count
-    ]:
-        compatible_profiles = [
-            profile
-            for profile in departures
-            if category_ranks[aircraft_category(profile)]
-            <= category_ranks[max_category]
-        ]
-        if not compatible_profiles:
-            raise ValueError(
-                f"Brak profilu samolotu zgodnego ze stanowiskiem {stand_name} "
-                f"(maksymalna klasa {max_category})."
-            )
+    departure_assignments = assign_departure_profiles(departures, departure_count)
+    for (_, latitude, longitude, _, heading), profile in departure_assignments:
+        profile = set_departure_flight_level(profile, wrong_level_probability)
         generated_flights["departures"].append(
             make_flight(
-                random.choice(compatible_profiles),
+                profile,
                 None,
                 used_callsigns,
                 used_squawks,
@@ -540,7 +664,9 @@ def generate_scenario(
     return "\n".join(output_lines).rstrip() + "\n"
 
 
-def prompt_integer(label: str, default: int, minimum: int) -> int:
+def prompt_integer(
+    label: str, default: int, minimum: int, maximum: int | None = None
+) -> int:
     while True:
         value = input(f"{label} [{default}]: ").strip()
         if not value:
@@ -552,6 +678,9 @@ def prompt_integer(label: str, default: int, minimum: int) -> int:
             continue
         if number < minimum:
             print(f"Wartość musi wynosić co najmniej {minimum}.")
+            continue
+        if maximum is not None and number > maximum:
+            print(f"Wartość musi wynosić najwyżej {maximum}.")
             continue
         return number
 
@@ -580,6 +709,7 @@ def run_gui() -> None:
     arrivals_var = tk.StringVar(value="6")
     interval_var = tk.StringVar(value="2")
     departures_var = tk.StringVar(value="5")
+    wrong_level_probability_var = tk.StringVar(value="10")
     default_output = (
         application_directory()
         / "example"
@@ -605,11 +735,17 @@ def run_gui() -> None:
     ttk.Entry(frame, textvariable=departures_var, width=12).grid(
         row=2, column=1, sticky="w", pady=5
     )
-    ttk.Label(frame, text="Plik wynikowy:").grid(
+    ttk.Label(frame, text="Błędny poziom lotu (%):").grid(
         row=3, column=0, sticky="w", padx=(0, 12), pady=5
     )
+    ttk.Entry(frame, textvariable=wrong_level_probability_var, width=12).grid(
+        row=3, column=1, sticky="w", pady=5
+    )
+    ttk.Label(frame, text="Plik wynikowy:").grid(
+        row=4, column=0, sticky="w", padx=(0, 12), pady=5
+    )
     ttk.Entry(frame, textvariable=output_var, width=42).grid(
-        row=3, column=1, sticky="ew", pady=5
+        row=4, column=1, sticky="ew", pady=5
     )
 
     def choose_output() -> None:
@@ -626,7 +762,7 @@ def run_gui() -> None:
             output_var.set(selected)
 
     ttk.Button(frame, text="Zapisz jako...", command=choose_output).grid(
-        row=3, column=2, padx=(8, 0), pady=5
+        row=4, column=2, padx=(8, 0), pady=5
     )
 
     def generate() -> None:
@@ -634,6 +770,7 @@ def run_gui() -> None:
             arrival_count = int(arrivals_var.get())
             interval = int(interval_var.get())
             departure_count = int(departures_var.get())
+            wrong_level_probability = int(wrong_level_probability_var.get())
             if arrival_count < 0:
                 raise ValueError("Liczba przylotów nie może być ujemna.")
             if interval < 1:
@@ -661,6 +798,7 @@ def run_gui() -> None:
                 arrival_count,
                 interval,
                 departure_count,
+                wrong_level_probability,
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(scenario, encoding="utf-8")
@@ -683,7 +821,7 @@ def run_gui() -> None:
         )
 
     ttk.Button(frame, text="Generuj scenariusz", command=generate).grid(
-        row=4, column=1, sticky="e", pady=(14, 0)
+        row=5, column=1, sticky="e", pady=(14, 0)
     )
     root.mainloop()
 
@@ -698,6 +836,11 @@ def main() -> None:
     parser.add_argument("--arrivals", type=int, help="Liczba przylotów")
     parser.add_argument("--interval", type=int, help="Odstęp między przylotami w minutach")
     parser.add_argument("--departures", type=int, help="Liczba odlotów")
+    parser.add_argument(
+        "--wrong-level-probability",
+        type=int,
+        help="Prawdopodobieństwo błędnego poziomu lotu w procentach (0-100)",
+    )
     parser.add_argument("--output", type=Path, help="Ścieżka pliku wynikowego")
     args = parser.parse_args()
 
@@ -721,6 +864,11 @@ def main() -> None:
     departure_count = args.departures
     if departure_count is None:
         departure_count = prompt_integer("Liczba odlotów", 5, 0)
+    wrong_level_probability = args.wrong_level_probability
+    if wrong_level_probability is None:
+        wrong_level_probability = prompt_integer(
+            "Prawdopodobieństwo błędnego poziomu lotu (%)", 10, 0, 100
+        )
 
     output = args.output or default_output
     if output.exists():
@@ -731,6 +879,7 @@ def main() -> None:
         arrival_count,
         interval,
         departure_count,
+        wrong_level_probability,
     )
     output.write_text(scenario, encoding="utf-8")
     print(f"Zapisano scenariusz: {output}")
