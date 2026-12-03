@@ -1,6 +1,7 @@
 """Generate a Sweatbox scenario with a chosen number and spacing of arrivals."""
 
 import argparse
+import math
 import random
 import re
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 
 
 AIRPORT = "EPRZ"
+AIRPORT_POSITION = (50.1096044, 22.0458544)
 AIRPORT_LONGITUDES = {
     "EPRZ": 22.019,
     "EGSS": 0.235,
@@ -230,6 +232,61 @@ def flight_plan_aircraft_type(block: list[str]) -> str | None:
             fields = line.split(":")
             return fields[3] if len(fields) > 3 else None
     return None
+
+
+def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
+    result = list(block)
+    found_flight_plan = False
+    found_aircraft_state = False
+    for index, line in enumerate(result):
+        if line.startswith("$FP"):
+            fields = line.split(":")
+            if len(fields) <= 8:
+                raise ValueError("Plan lotu nie zawiera poziomu przelotowego.")
+            fields[8] = str(flight_level)
+            result[index] = ":".join(fields)
+            found_flight_plan = True
+        elif line.startswith("@N:"):
+            fields = line.split(":")
+            if len(fields) <= 6:
+                raise ValueError("Pozycja samolotu nie zawiera aktualnej wysokości.")
+            fields[6] = str(flight_level)
+            result[index] = ":".join(fields)
+            found_aircraft_state = True
+        elif line.startswith("REQALT:"):
+            fields = line.split(":")
+            if len(fields) >= 3:
+                fields[-1] = str(flight_level)
+                result[index] = ":".join(fields)
+
+    if not found_flight_plan:
+        raise ValueError("Blok lotu nie zawiera planu lotu.")
+    if not found_aircraft_state:
+        raise ValueError("Blok lotu nie zawiera wysokości początkowej samolotu.")
+    return result
+
+
+def random_spawn_position(
+    center: tuple[float, float],
+    minimum_distance_nm: float,
+    maximum_distance_nm: float,
+) -> tuple[float, float]:
+    earth_radius_nm = 3440.065
+    latitude, longitude = map(math.radians, center)
+    distance = (
+        random.uniform(minimum_distance_nm, maximum_distance_nm) / earth_radius_nm
+    )
+    bearing = math.radians(random.uniform(0, 360))
+
+    destination_latitude = math.asin(
+        math.sin(latitude) * math.cos(distance)
+        + math.cos(latitude) * math.sin(distance) * math.cos(bearing)
+    )
+    destination_longitude = longitude + math.atan2(
+        math.sin(bearing) * math.sin(distance) * math.cos(latitude),
+        math.cos(distance) - math.sin(latitude) * math.sin(destination_latitude),
+    )
+    return math.degrees(destination_latitude), math.degrees(destination_longitude)
 
 
 def aircraft_category(block: list[str]) -> str:
@@ -633,17 +690,48 @@ def generate_scenario(
         "arrivals": [],
         "departures": [],
     }
+    non_rnav_arrivals = [
+        profile
+        for profile in arrivals
+        if flight_plan_aircraft_type(profile) == "PA34/L"
+    ]
+    rnav_arrivals = [
+        profile
+        for profile in arrivals
+        if flight_plan_aircraft_type(profile) != "PA34/L"
+    ]
+    non_rnav_position = None
+    if arrival_count >= 4:
+        if not non_rnav_arrivals:
+            raise ValueError("Szablon nie zawiera profilu przylotu non-RNAV PA34/L.")
+        if not rnav_arrivals:
+            raise ValueError("Do wygenerowania non-RNAV potrzebne są 3 profile RNAV.")
+        non_rnav_position = random.randrange(3, arrival_count)
+
     profile_order: list[int] = []
+    rnav_arrival_count = 0
     for index in range(arrival_count):
-        if not profile_order or index % len(profile_order) == 0:
-            profile_order = shuffled_profile_order(arrivals, delay_non_rnav=True)
-        profile_index = profile_order[index % len(profile_order)]
+        if index == non_rnav_position:
+            profile = random.choice(non_rnav_arrivals)
+            profile = set_flight_plan_level(profile, random.choice((11000, 12000)))
+            spawn_position = random_spawn_position(AIRPORT_POSITION, 60, 70)
+        else:
+            if (
+                not profile_order
+                or rnav_arrival_count % len(profile_order) == 0
+            ):
+                profile_order = shuffled_profile_order(rnav_arrivals)
+            profile_index = profile_order[rnav_arrival_count % len(profile_order)]
+            profile = rnav_arrivals[profile_index]
+            spawn_position = None
+            rnav_arrival_count += 1
         generated_flights["arrivals"].append(
             make_flight(
-                arrivals[profile_index],
+                profile,
                 index * interval,
                 used_callsigns,
                 used_squawks,
+                spawn_position,
             )
         )
 
