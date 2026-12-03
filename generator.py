@@ -904,7 +904,7 @@ def run_gui() -> None:
     default_output = (
         application_directory()
         / "example"
-        / "EPRZ_TWR_27_generated.txt"
+        / "EPRZ_TWR_27.txt"
     )
     output_var = tk.StringVar(value=str(default_output))
 
