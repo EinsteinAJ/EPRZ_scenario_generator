@@ -774,6 +774,7 @@ def generate_scenario(
 
     output_blocks = ensure_unique_squawks(output_blocks)
     output_blocks = set_scenario_eobts(output_blocks)
+    output_blocks = set_scenario_eobts(output_blocks)
     output_lines = header[:]
     for block in output_blocks:
         output_lines.extend(block)
@@ -998,12 +999,15 @@ def main() -> None:
     interval = args.interval
     if interval is None:
         interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
+        interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
     departure_count = args.departures
     if departure_count is None:
+        departure_count = prompt_integer("Liczba odlotów", 7, 0)
         departure_count = prompt_integer("Liczba odlotów", 7, 0)
     wrong_level_probability = args.wrong_level_probability
     if wrong_level_probability is None:
         wrong_level_probability = prompt_integer(
+            "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
             "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
         )
     scenario_count = args.scenarios
