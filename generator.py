@@ -428,6 +428,23 @@ def ensure_unique_squawks(blocks: list[list[str]]) -> list[list[str]]:
     return result
 
 
+def set_scenario_eobts(blocks: list[list[str]]) -> list[list[str]]:
+    result = []
+    for block in blocks:
+        updated_block = list(block)
+        for index, line in enumerate(updated_block):
+            if not line.startswith("$FP"):
+                continue
+            fields = line.split(":")
+            if len(fields) <= 6:
+                raise ValueError("Plan lotu nie zawiera pola EOBT.")
+            fields[6] = "0000"
+            updated_block[index] = ":".join(fields)
+            break
+        result.append(updated_block)
+    return result
+
+
 def next_callsign(used: set[str], aircraft_type: str | None) -> str:
     while True:
         if aircraft_type == "PA34/L":
@@ -746,6 +763,7 @@ def generate_scenario(
             output_blocks.extend(generated)
 
     output_blocks = ensure_unique_squawks(output_blocks)
+    output_blocks = set_scenario_eobts(output_blocks)
     output_lines = header[:]
     for block in output_blocks:
         output_lines.extend(block)
@@ -795,9 +813,9 @@ def run_gui() -> None:
     frame.grid(sticky="nsew")
 
     arrivals_var = tk.StringVar(value="6")
-    interval_var = tk.StringVar(value="2")
-    departures_var = tk.StringVar(value="5")
-    wrong_level_probability_var = tk.StringVar(value="10")
+    interval_var = tk.StringVar(value="3")
+    departures_var = tk.StringVar(value="7")
+    wrong_level_probability_var = tk.StringVar(value="0")
     default_output = (
         application_directory()
         / "example"
@@ -948,14 +966,14 @@ def main() -> None:
         arrival_count = prompt_integer("Liczba przylotów", 6, 0)
     interval = args.interval
     if interval is None:
-        interval = prompt_integer("Odstęp między przylotami (minuty)", 5, 1)
+        interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
     departure_count = args.departures
     if departure_count is None:
-        departure_count = prompt_integer("Liczba odlotów", 5, 0)
+        departure_count = prompt_integer("Liczba odlotów", 7, 0)
     wrong_level_probability = args.wrong_level_probability
     if wrong_level_probability is None:
         wrong_level_probability = prompt_integer(
-            "Prawdopodobieństwo błędnego poziomu lotu (%)", 10, 0, 100
+            "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
         )
 
     output = args.output or default_output
