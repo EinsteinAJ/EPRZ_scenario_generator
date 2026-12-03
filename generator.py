@@ -10,6 +10,9 @@ from pathlib import Path
 
 AIRPORT = "EPRZ"
 AIRPORT_POSITION = (50.1096044, 22.0458544)
+# The current EPWW sector's EPRZ TMA OUT contour reaches about 43 NM from EPRZ.
+FIRST_ARRIVAL_MIN_DISTANCE_NM = 47
+FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
 AIRPORT_LONGITUDES = {
     "EPRZ": 22.019,
     "EGSS": 0.235,
@@ -46,6 +49,8 @@ PARKING_STANDS = (
     ("APRON2-24", 50.1126917, 22.0109972, "C", 0),
     ("APRON2-25", 50.1126833, 22.0115639, "C", 0),
 )
+B744_ALLOWED_STANDS = frozenset({"APRON3-4", "APRON3-7", "APRON3-15"})
+STAND_BACK_OFFSET_METERS = 15
 MAX_DEPARTURES = len(PARKING_STANDS)
 MAX_LARGE_AIRCRAFT = 3
 BUILTIN_TEMPLATE = """\
@@ -266,17 +271,15 @@ def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
     return result
 
 
-def random_spawn_position(
+def position_at_distance(
     center: tuple[float, float],
-    minimum_distance_nm: float,
-    maximum_distance_nm: float,
+    distance_nm: float,
+    bearing_degrees: float,
 ) -> tuple[float, float]:
     earth_radius_nm = 3440.065
     latitude, longitude = map(math.radians, center)
-    distance = (
-        random.uniform(minimum_distance_nm, maximum_distance_nm) / earth_radius_nm
-    )
-    bearing = math.radians(random.uniform(0, 360))
+    distance = distance_nm / earth_radius_nm
+    bearing = math.radians(bearing_degrees)
 
     destination_latitude = math.asin(
         math.sin(latitude) * math.cos(distance)
@@ -287,6 +290,53 @@ def random_spawn_position(
         math.cos(distance) - math.sin(latitude) * math.sin(destination_latitude),
     )
     return math.degrees(destination_latitude), math.degrees(destination_longitude)
+
+
+def random_spawn_position(
+    center: tuple[float, float],
+    minimum_distance_nm: float,
+    maximum_distance_nm: float,
+    bearing_degrees: float | None = None,
+) -> tuple[float, float]:
+    distance_nm = random.uniform(minimum_distance_nm, maximum_distance_nm)
+    if bearing_degrees is None:
+        bearing_degrees = random.uniform(0, 360)
+    return position_at_distance(center, distance_nm, bearing_degrees)
+
+
+def stand_position_back_from_heading(
+    position: tuple[float, float],
+    heading_units: int,
+    distance_meters: float,
+) -> tuple[float, float]:
+    heading_degrees = heading_units * 360 / 4096
+    reverse_bearing = (heading_degrees + 180) % 360
+    distance_nm = distance_meters / 1852
+    return position_at_distance(position, distance_nm, reverse_bearing)
+
+
+def initial_bearing(
+    origin: tuple[float, float], destination: tuple[float, float]
+) -> float:
+    latitude1, longitude1 = map(math.radians, origin)
+    latitude2, longitude2 = map(math.radians, destination)
+    longitude_difference = longitude2 - longitude1
+    y = math.sin(longitude_difference) * math.cos(latitude2)
+    x = (
+        math.cos(latitude1) * math.sin(latitude2)
+        - math.sin(latitude1) * math.cos(latitude2) * math.cos(longitude_difference)
+    )
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def flight_initial_position(block: list[str]) -> tuple[float, float]:
+    for line in block:
+        if line.startswith("@N:"):
+            fields = line.split(":")
+            if len(fields) <= 5:
+                raise ValueError("Pozycja samolotu nie zawiera współrzędnych.")
+            return float(fields[4]), float(fields[5])
+    raise ValueError("Blok lotu nie zawiera pozycji początkowej samolotu.")
 
 
 def aircraft_category(block: list[str]) -> str:
@@ -608,11 +658,19 @@ def assign_departure_profiles(
 
         profile = selected_profiles[index]
         profile_rank = category_ranks[aircraft_category(profile)]
+        aircraft_type = flight_plan_aircraft_type(profile)
+        if aircraft_type is None:
+            raise ValueError("Blok odlotu nie zawiera typu samolotu w planie lotu.")
+        aircraft_code = aircraft_type.split("/", 1)[0]
         used_stands = [stand for stand, _ in assignments]
         compatible_stands = [
             stand
             for stand in PARKING_STANDS
             if category_ranks[stand[3]] >= profile_rank
+            and (
+                aircraft_code != "B744"
+                or stand[0] in B744_ALLOWED_STANDS
+            )
             and all(stand[0] != used[0] for used in used_stands)
         ]
         random.shuffle(compatible_stands)
@@ -721,6 +779,7 @@ def generate_scenario(
     profile_order: list[int] = []
     rnav_arrival_count = 0
     for index in range(arrival_count):
+        start_minute = max(0, index - 1) * interval
         if index == non_rnav_position:
             profile = random.choice(non_rnav_arrivals)
             profile = set_flight_plan_level(profile, random.choice((11000, 12000)))
@@ -733,12 +792,23 @@ def generate_scenario(
                 profile_order = shuffled_profile_order(rnav_arrivals)
             profile_index = profile_order[rnav_arrival_count % len(profile_order)]
             profile = rnav_arrivals[profile_index]
-            spawn_position = None
+            if index == 0:
+                bearing = initial_bearing(
+                    AIRPORT_POSITION, flight_initial_position(profile)
+                )
+                spawn_position = random_spawn_position(
+                    AIRPORT_POSITION,
+                    FIRST_ARRIVAL_MIN_DISTANCE_NM,
+                    FIRST_ARRIVAL_MAX_DISTANCE_NM,
+                    bearing,
+                )
+            else:
+                spawn_position = None
             rnav_arrival_count += 1
         generated_flights["arrivals"].append(
             make_flight(
                 profile,
-                index * interval,
+                start_minute,
                 used_callsigns,
                 used_squawks,
                 spawn_position,
@@ -748,13 +818,16 @@ def generate_scenario(
     departure_assignments = assign_departure_profiles(departures, departure_count)
     for (_, latitude, longitude, _, heading), profile in departure_assignments:
         profile = set_departure_flight_level(profile, wrong_level_probability)
+        aircraft_position = stand_position_back_from_heading(
+            (latitude, longitude), heading, STAND_BACK_OFFSET_METERS
+        )
         generated_flights["departures"].append(
             make_flight(
                 profile,
                 None,
                 used_callsigns,
                 used_squawks,
-                (latitude, longitude),
+                aircraft_position,
                 heading,
             )
         )
@@ -1007,7 +1080,6 @@ def main() -> None:
     wrong_level_probability = args.wrong_level_probability
     if wrong_level_probability is None:
         wrong_level_probability = prompt_integer(
-            "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
             "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
         )
     scenario_count = args.scenarios
