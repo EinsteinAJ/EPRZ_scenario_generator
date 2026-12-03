@@ -1,1 +1,1 @@
-EPRZ_scenario_generator v1.0.0
+EPRZ_scenario_generator v1.1.0
