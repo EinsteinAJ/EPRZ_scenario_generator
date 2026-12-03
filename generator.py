@@ -428,6 +428,33 @@ def ensure_unique_squawks(blocks: list[list[str]]) -> list[list[str]]:
     return result
 
 
+def set_scenario_eobts(blocks: list[list[str]]) -> list[list[str]]:
+    result = []
+    for block in blocks:
+        updated_block = list(block)
+        for index, line in enumerate(updated_block):
+            if line.startswith("$FP"):
+                fields = line.split(":")
+                if len(fields) <= 6:
+                    raise ValueError("Plan lotu nie zawiera pola EOBT.")
+                fields[6] = "0000"
+                updated_block[index] = ":".join(fields)
+                break
+        result.append(updated_block)
+    return result
+
+
+def scenario_output_paths(output_path: Path, scenario_count: int) -> list[Path]:
+    if scenario_count < 1:
+        raise ValueError("Liczba scenariuszy musi wynosić co najmniej 1.")
+    if scenario_count == 1:
+        return [output_path]
+    return [
+        output_path.with_name(f"{output_path.stem}_{index}{output_path.suffix}")
+        for index in range(1, scenario_count + 1)
+    ]
+
+
 def next_callsign(used: set[str], aircraft_type: str | None) -> str:
     while True:
         if aircraft_type == "PA34/L":
@@ -746,6 +773,7 @@ def generate_scenario(
             output_blocks.extend(generated)
 
     output_blocks = ensure_unique_squawks(output_blocks)
+    output_blocks = set_scenario_eobts(output_blocks)
     output_lines = header[:]
     for block in output_blocks:
         output_lines.extend(block)
@@ -795,9 +823,10 @@ def run_gui() -> None:
     frame.grid(sticky="nsew")
 
     arrivals_var = tk.StringVar(value="6")
-    interval_var = tk.StringVar(value="2")
-    departures_var = tk.StringVar(value="5")
-    wrong_level_probability_var = tk.StringVar(value="10")
+    interval_var = tk.StringVar(value="3")
+    departures_var = tk.StringVar(value="7")
+    wrong_level_probability_var = tk.StringVar(value="0")
+    scenario_count_var = tk.StringVar(value="1")
     default_output = (
         application_directory()
         / "example"
@@ -829,11 +858,17 @@ def run_gui() -> None:
     ttk.Entry(frame, textvariable=wrong_level_probability_var, width=12).grid(
         row=3, column=1, sticky="w", pady=5
     )
-    ttk.Label(frame, text="Plik wynikowy:").grid(
+    ttk.Label(frame, text="Liczba scenariuszy:").grid(
         row=4, column=0, sticky="w", padx=(0, 12), pady=5
     )
+    ttk.Entry(frame, textvariable=scenario_count_var, width=12).grid(
+        row=4, column=1, sticky="w", pady=5
+    )
+    ttk.Label(frame, text="Plik wynikowy:").grid(
+        row=5, column=0, sticky="w", padx=(0, 12), pady=5
+    )
     ttk.Entry(frame, textvariable=output_var, width=42).grid(
-        row=4, column=1, sticky="ew", pady=5
+        row=5, column=1, sticky="ew", pady=5
     )
 
     def choose_output() -> None:
@@ -850,7 +885,7 @@ def run_gui() -> None:
             output_var.set(selected)
 
     ttk.Button(frame, text="Zapisz jako...", command=choose_output).grid(
-        row=4, column=2, padx=(8, 0), pady=5
+        row=5, column=2, padx=(8, 0), pady=5
     )
 
     def generate() -> None:
@@ -859,12 +894,15 @@ def run_gui() -> None:
             interval = int(interval_var.get())
             departure_count = int(departures_var.get())
             wrong_level_probability = int(wrong_level_probability_var.get())
+            scenario_count = int(scenario_count_var.get())
             if arrival_count < 0:
                 raise ValueError("Liczba przylotów nie może być ujemna.")
             if interval < 1:
                 raise ValueError("Odstęp musi wynosić co najmniej 1 minutę.")
             if departure_count < 0:
                 raise ValueError("Liczba odlotów nie może być ujemna.")
+            if scenario_count < 1:
+                raise ValueError("Liczba scenariuszy musi wynosić co najmniej 1.")
 
             output_value = output_var.get().strip()
             if not output_value:
@@ -873,23 +911,29 @@ def run_gui() -> None:
                 if not output_value:
                     return
 
-            output_path = Path(output_value)
-            if output_path.exists() and not messagebox.askyesno(
-                "Plik już istnieje",
-                f"Czy nadpisać plik?\n{output_path}",
+            output_paths = scenario_output_paths(Path(output_value), scenario_count)
+            existing_paths = [path for path in output_paths if path.exists()]
+            if existing_paths and not messagebox.askyesno(
+                "Pliki już istnieją",
+                "Czy nadpisać istniejące pliki?\n"
+                + "\n".join(str(path) for path in existing_paths),
                 parent=root,
             ):
                 return
 
-            scenario = generate_scenario(
-                BUILTIN_TEMPLATE,
-                arrival_count,
-                interval,
-                departure_count,
-                wrong_level_probability,
-            )
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(scenario, encoding="utf-8")
+            scenarios = [
+                generate_scenario(
+                    BUILTIN_TEMPLATE,
+                    arrival_count,
+                    interval,
+                    departure_count,
+                    wrong_level_probability,
+                )
+                for _ in output_paths
+            ]
+            output_paths[0].parent.mkdir(parents=True, exist_ok=True)
+            for output_path, scenario in zip(output_paths, scenarios):
+                output_path.write_text(scenario, encoding="utf-8")
         except (OSError, ValueError) as error:
             messagebox.showerror(
                 "Nie udało się wygenerować scenariusza",
@@ -901,7 +945,9 @@ def run_gui() -> None:
         messagebox.showinfo(
             "Gotowe",
             (
-                f"Zapisano scenariusz:\n{output_path}\n\n"
+                f"Zapisano {scenario_count} scenariuszy:\n"
+                + "\n".join(str(path) for path in output_paths)
+                + "\n\n"
                 f"Przyloty: {arrival_count}, odstęp: {interval} min\n"
                 f"Odloty: {departure_count}"
             ),
@@ -909,7 +955,7 @@ def run_gui() -> None:
         )
 
     ttk.Button(frame, text="Generuj scenariusz", command=generate).grid(
-        row=5, column=1, sticky="e", pady=(14, 0)
+        row=7, column=1, sticky="e", pady=(14, 0)
     )
     root.mainloop()
 
@@ -924,6 +970,9 @@ def main() -> None:
     parser.add_argument("--arrivals", type=int, help="Liczba przylotów")
     parser.add_argument("--interval", type=int, help="Odstęp między przylotami w minutach")
     parser.add_argument("--departures", type=int, help="Liczba odlotów")
+    parser.add_argument(
+        "--scenarios", type=int, help="Liczba niezależnych scenariuszy do wygenerowania"
+    )
     parser.add_argument(
         "--wrong-level-probability",
         type=int,
@@ -948,29 +997,41 @@ def main() -> None:
         arrival_count = prompt_integer("Liczba przylotów", 6, 0)
     interval = args.interval
     if interval is None:
-        interval = prompt_integer("Odstęp między przylotami (minuty)", 5, 1)
+        interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
     departure_count = args.departures
     if departure_count is None:
-        departure_count = prompt_integer("Liczba odlotów", 5, 0)
+        departure_count = prompt_integer("Liczba odlotów", 7, 0)
     wrong_level_probability = args.wrong_level_probability
     if wrong_level_probability is None:
         wrong_level_probability = prompt_integer(
-            "Prawdopodobieństwo błędnego poziomu lotu (%)", 10, 0, 100
+            "Prawdopodobieństwo błędnego poziomu lotu (%)", 0, 0, 100
         )
+    scenario_count = args.scenarios
+    if scenario_count is None:
+        scenario_count = prompt_integer("Liczba scenariuszy", 1, 1)
 
     output = args.output or default_output
-    if output.exists():
-        raise FileExistsError(f"Plik już istnieje, wybierz inną ścieżkę: {output}")
+    output_paths = scenario_output_paths(output, scenario_count)
+    existing_paths = [path for path in output_paths if path.exists()]
+    if existing_paths:
+        existing = "\n".join(str(path) for path in existing_paths)
+        raise FileExistsError(f"Plik już istnieje, wybierz inne nazwy:\n{existing}")
 
-    scenario = generate_scenario(
-        template_text,
-        arrival_count,
-        interval,
-        departure_count,
-        wrong_level_probability,
-    )
-    output.write_text(scenario, encoding="utf-8")
-    print(f"Zapisano scenariusz: {output}")
+    scenarios = [
+        generate_scenario(
+            template_text,
+            arrival_count,
+            interval,
+            departure_count,
+            wrong_level_probability,
+        )
+        for _ in output_paths
+    ]
+    output_paths[0].parent.mkdir(parents=True, exist_ok=True)
+    for output_path, scenario in zip(output_paths, scenarios):
+        output_path.write_text(scenario, encoding="utf-8")
+    print(f"Zapisano {scenario_count} scenariuszy:")
+    print("\n".join(str(path) for path in output_paths))
     print(f"Przyloty: {arrival_count}, odstęp: {interval} min")
     print(f"Odloty: {departure_count} (uruchamiane przez mentora)")
 
