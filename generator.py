@@ -13,10 +13,27 @@ AIRPORT_POSITION = (50.1096044, 22.0458544)
 # The current EPWW sector's EPRZ TMA OUT contour reaches about 43 NM from EPRZ.
 FIRST_ARRIVAL_MIN_DISTANCE_NM = 47
 FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
-NON_RNAV_MIN_DISTANCE_NM = 67
-NON_RNAV_MAX_DISTANCE_NM = 73
-NON_RNAV_MIN_BEARING_DEGREES = 70
-NON_RNAV_MAX_BEARING_DEGREES = 110
+NON_RNAV_MIN_DISTANCE_NM = 20
+NON_RNAV_MAX_DISTANCE_NM = 40
+NON_RNAV_QUEUE_CLEARANCE_DEGREES = 15
+RNAV_QUEUE_ENTRY_POINTS = ("ARTOB", "ETITI", "LUXAR", "VELAX")
+EPRZ_TMA_OUTLINE = (
+    (50.376944, 21.753611),
+    (50.488889, 22.520556),
+    (50.426389, 22.690833),
+    (50.347500, 22.798611),
+    (49.960442, 23.141408),
+    (49.888333, 23.058333),
+    (49.802541, 22.950439),
+    (49.819444, 22.526667),
+    (49.842222, 21.428889),
+    (49.846944, 21.218889),
+    (49.907778, 21.175833),
+    (50.172500, 20.986389),
+    (50.307222, 21.076667),
+    (50.440833, 21.292500),
+    (50.435000, 21.334167),
+)
 ARRIVAL_ROUTE_POINTS = {
     "ARTOB": (49.844167, 21.348056),
     "ETITI": (50.395833, 21.219722),
@@ -410,6 +427,101 @@ def distance_nm(
     return 2 * 3440.065 * math.asin(math.sqrt(haversine))
 
 
+def local_nm_coordinates(position: tuple[float, float]) -> tuple[float, float]:
+    latitude_scale = 60
+    longitude_scale = 60 * math.cos(math.radians(AIRPORT_POSITION[0]))
+    return (
+        (position[1] - AIRPORT_POSITION[1]) * longitude_scale,
+        (position[0] - AIRPORT_POSITION[0]) * latitude_scale,
+    )
+
+
+def point_inside_eprz_tma(position: tuple[float, float]) -> bool:
+    point_x, point_y = local_nm_coordinates(position)
+    outline = [local_nm_coordinates(vertex) for vertex in EPRZ_TMA_OUTLINE]
+    inside = False
+    previous_x, previous_y = outline[-1]
+    for current_x, current_y in outline:
+        if (current_y > point_y) != (previous_y > point_y):
+            crossing_x = (
+                (previous_x - current_x)
+                * (point_y - current_y)
+                / (previous_y - current_y)
+                + current_x
+            )
+            if point_x < crossing_x:
+                inside = not inside
+        previous_x, previous_y = current_x, current_y
+    return inside
+
+
+def distance_to_eprz_tma_nm(position: tuple[float, float]) -> float:
+    point_x, point_y = local_nm_coordinates(position)
+    outline = [local_nm_coordinates(vertex) for vertex in EPRZ_TMA_OUTLINE]
+    minimum_distance = math.inf
+    for index, start in enumerate(outline):
+        end = outline[(index + 1) % len(outline)]
+        segment_x = end[0] - start[0]
+        segment_y = end[1] - start[1]
+        segment_length_squared = segment_x**2 + segment_y**2
+        fraction = (
+            (point_x - start[0]) * segment_x
+            + (point_y - start[1]) * segment_y
+        ) / segment_length_squared
+        fraction = min(1.0, max(0.0, fraction))
+        closest_x = start[0] + fraction * segment_x
+        closest_y = start[1] + fraction * segment_y
+        minimum_distance = min(
+            minimum_distance,
+            math.hypot(point_x - closest_x, point_y - closest_y),
+        )
+    return minimum_distance
+
+
+def position_at_tma_clearance(
+    bearing_degrees: float, clearance_nm: float
+) -> tuple[float, float]:
+    if not point_inside_eprz_tma(AIRPORT_POSITION):
+        raise ValueError("Lotnisko EPRZ musi leżeć wewnątrz konturu TMA.")
+
+    previous_radius = 0.0
+    outside_radius = None
+    for step in range(1, 241):
+        radius = step * 0.5
+        position = position_at_distance(AIRPORT_POSITION, radius, bearing_degrees)
+        if not point_inside_eprz_tma(position):
+            outside_radius = radius
+            break
+        previous_radius = radius
+    if outside_radius is None:
+        raise ValueError("Nie znaleziono przecięcia kierunku z granicą TMA EPRZ.")
+
+    low_radius = previous_radius
+    high_radius = outside_radius + clearance_nm + 5
+    high_position = position_at_distance(
+        AIRPORT_POSITION, high_radius, bearing_degrees
+    )
+    while distance_to_eprz_tma_nm(high_position) < clearance_nm:
+        high_radius += clearance_nm
+        high_position = position_at_distance(
+            AIRPORT_POSITION, high_radius, bearing_degrees
+        )
+
+    for _ in range(40):
+        middle_radius = (low_radius + high_radius) / 2
+        position = position_at_distance(
+            AIRPORT_POSITION, middle_radius, bearing_degrees
+        )
+        if (
+            point_inside_eprz_tma(position)
+            or distance_to_eprz_tma_nm(position) < clearance_nm
+        ):
+            low_radius = middle_radius
+        else:
+            high_radius = middle_radius
+    return position_at_distance(AIRPORT_POSITION, high_radius, bearing_degrees)
+
+
 def arrival_spawn_position(
     profile: list[str], target_distance_nm: float
 ) -> tuple[tuple[float, float], int]:
@@ -456,11 +568,23 @@ def arrival_spawn_position(
 
 
 def non_rnav_spawn_position() -> tuple[tuple[float, float], int]:
+    queue_bearings = [
+        initial_bearing(AIRPORT_POSITION, ARRIVAL_ROUTE_POINTS[point])
+        for point in RNAV_QUEUE_ENTRY_POINTS
+    ]
+    while True:
+        bearing = random.uniform(0, 360)
+        if all(
+            abs((bearing - queue_bearing + 180) % 360 - 180)
+            >= NON_RNAV_QUEUE_CLEARANCE_DEGREES
+            for queue_bearing in queue_bearings
+        ):
+            break
+
+    bearing = random.uniform(0, 360)
     distance = random.uniform(NON_RNAV_MIN_DISTANCE_NM, NON_RNAV_MAX_DISTANCE_NM)
-    bearing = random.uniform(
-        NON_RNAV_MIN_BEARING_DEGREES, NON_RNAV_MAX_BEARING_DEGREES
-    )
-    position = position_at_distance(AIRPORT_POSITION, distance, bearing)
+    position = position_at_tma_clearance(bearing, distance)
+
     heading = round(
         initial_bearing(position, ARRIVAL_ROUTE_POINTS["RSW"]) * 4096 / 360
     ) % 4096
