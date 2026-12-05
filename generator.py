@@ -35,7 +35,6 @@ AIRPORT_LONGITUDES = {
     "EPWA": 20.967,
     "RKSI": 126.451,
 }
-AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "SEU", "BAW")
 AIRCRAFT_CODE_CATEGORIES = {
     "B738": "C",
     "B739": "C",
@@ -48,6 +47,16 @@ AIRCRAFT_CODE_CATEGORIES = {
     "B788": "E",
     "B773": "E",
     "B779": "F",
+}
+AIRLINE_AIRCRAFT_TYPES = {
+    "LOT": frozenset({"B738", "B788", "E170", "E195"}),
+    "RYR": frozenset({"B738"}),
+    "WZZ": frozenset({"A20N", "A21N", "A320", "A321"}),
+    "DLH": frozenset({"B744", "CRJ9"}),
+    "SEU": frozenset({"B738"}),
+    "BAW": frozenset({"B773", "B788"}),
+    "CVK": frozenset({"AN12"}),
+    "GTI": frozenset({"B744", "B763"}),
 }
 PARKING_STANDS = (
     ("APRON3-1", 50.1143194, 22.0278944, "D", 0),
@@ -635,19 +644,36 @@ def scenario_output_paths(output_path: Path, scenario_count: int) -> list[Path]:
 
 
 def next_callsign(used: set[str], aircraft_type: str | None) -> str:
-    while True:
-        if aircraft_type == "PA34/L":
+    if aircraft_type == "PA34/L":
+        while True:
             callsign = "SP" + "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=3))
+            if callsign not in used:
+                used.add(callsign)
+                return callsign
+
+    if aircraft_type is None:
+        raise ValueError("Nie można dobrać callsignu bez typu samolotu.")
+    aircraft_code = aircraft_type.split("/", 1)[0]
+    compatible_airlines = [
+        prefix
+        for prefix, supported_types in AIRLINE_AIRCRAFT_TYPES.items()
+        if aircraft_code in supported_types
+    ]
+    if not compatible_airlines:
+        raise ValueError(
+            f"Brak realistycznego callsignu dla typu samolotu {aircraft_code}."
+        )
+
+    while True:
+        prefix = random.choice(compatible_airlines)
+        suffix_style = random.randrange(3)
+        if suffix_style == 0:
+            suffix = f"{random.randint(100, 999)}"
+        elif suffix_style == 1:
+            suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
         else:
-            prefix = random.choice(AIRLINE_PREFIXES)
-            suffix_style = random.randrange(3)
-            if suffix_style == 0:
-                suffix = f"{random.randint(100, 999)}"
-            elif suffix_style == 1:
-                suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
-            else:
-                suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
-            callsign = prefix + suffix
+            suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
+        callsign = prefix + suffix
         if callsign not in used:
             used.add(callsign)
             return callsign
