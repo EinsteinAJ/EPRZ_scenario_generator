@@ -13,6 +13,16 @@ AIRPORT_POSITION = (50.1096044, 22.0458544)
 # The current EPWW sector's EPRZ TMA OUT contour reaches about 43 NM from EPRZ.
 FIRST_ARRIVAL_MIN_DISTANCE_NM = 47
 FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
+ARRIVAL_ROUTE_POINTS = {
+    "ARTOB": (49.844167, 21.348056),
+    "ETITI": (50.395833, 21.219722),
+    "LUXAR": (49.930000, 21.175278),
+    "NIDIP": (50.290556, 21.612778),
+    "RZ729": (49.957917, 21.429639),
+    "RZ749": (50.356389, 22.499361),
+    "RSW": (50.108611, 22.134028),
+    "VELAX": (50.488889, 22.520556),
+}
 AIRPORT_LONGITUDES = {
     "EPRZ": 22.019,
     "EGSS": 0.235,
@@ -239,6 +249,24 @@ def flight_plan_aircraft_type(block: list[str]) -> str | None:
     return None
 
 
+def flight_plan_speed_knots(block: list[str]) -> int:
+    for line in block:
+        if line.startswith("$FP"):
+            fields = line.split(":")
+            if len(fields) <= 4:
+                raise ValueError("Plan lotu nie zawiera prędkości samolotu.")
+            try:
+                speed = int(fields[4])
+            except ValueError as error:
+                raise ValueError(
+                    f"Nieprawidłowa prędkość w planie lotu: {fields[4]}."
+                ) from error
+            if speed <= 0:
+                raise ValueError("Prędkość samolotu w planie lotu musi być dodatnia.")
+            return speed
+    raise ValueError("Blok lotu nie zawiera planu lotu.")
+
+
 def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
     result = list(block)
     found_flight_plan = False
@@ -327,6 +355,91 @@ def initial_bearing(
         - math.sin(latitude1) * math.cos(latitude2) * math.cos(longitude_difference)
     )
     return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def flight_route_points(block: list[str]) -> list[str]:
+    for line in block:
+        if line.startswith("$ROUTE:"):
+            return line.partition(":")[2].split()
+    raise ValueError("Blok lotu nie zawiera trasy.")
+
+
+def set_arrival_plan_route_to_entry(block: list[str]) -> list[str]:
+    route_points = flight_route_points(block)
+    if not route_points:
+        raise ValueError("Trasa przylotu nie zawiera punktu wlotowego do TMA.")
+
+    result = list(block)
+    for index, line in enumerate(result):
+        if not line.startswith("$FP"):
+            continue
+        prefix, separator, _ = line.partition(":/V:")
+        if not separator:
+            raise ValueError("Plan lotu przylotu nie zawiera pola trasy /V.")
+        result[index] = f"{prefix}:/V:DCT {route_points[0]}"
+        return result
+    raise ValueError("Blok przylotu nie zawiera planu lotu.")
+
+
+def distance_nm(
+    origin: tuple[float, float], destination: tuple[float, float]
+) -> float:
+    latitude1, longitude1 = map(math.radians, origin)
+    latitude2, longitude2 = map(math.radians, destination)
+    latitude_difference = latitude2 - latitude1
+    longitude_difference = longitude2 - longitude1
+    haversine = (
+        math.sin(latitude_difference / 2) ** 2
+        + math.cos(latitude1)
+        * math.cos(latitude2)
+        * math.sin(longitude_difference / 2) ** 2
+    )
+    return 2 * 3440.065 * math.asin(math.sqrt(haversine))
+
+
+def arrival_spawn_position(
+    profile: list[str], target_distance_nm: float
+) -> tuple[tuple[float, float], int]:
+    route_points = flight_route_points(profile)
+    first_point = route_points[0]
+    if first_point not in ARRIVAL_ROUTE_POINTS:
+        original_position = flight_initial_position(profile)
+        bearing = initial_bearing(AIRPORT_POSITION, original_position)
+        spawn_position = position_at_distance(
+            AIRPORT_POSITION, target_distance_nm, bearing
+        )
+        heading = round(((bearing + 180) % 360) * 4096 / 360) % 4096
+        return spawn_position, heading
+    first_position = ARRIVAL_ROUTE_POINTS[first_point]
+    next_position = (
+        ARRIVAL_ROUTE_POINTS[route_points[1]]
+        if len(route_points) > 1 and route_points[1] in ARRIVAL_ROUTE_POINTS
+        else AIRPORT_POSITION
+    )
+    inbound_bearing = initial_bearing(first_position, next_position)
+    outbound_bearing = (inbound_bearing + 180) % 360
+    if distance_nm(AIRPORT_POSITION, first_position) >= target_distance_nm:
+        spawn_position = first_position
+    else:
+        low_distance_nm = 0.0
+        high_distance_nm = target_distance_nm * 2
+        for _ in range(40):
+            middle_distance_nm = (low_distance_nm + high_distance_nm) / 2
+            candidate = position_at_distance(
+                first_position, middle_distance_nm, outbound_bearing
+            )
+            if distance_nm(AIRPORT_POSITION, candidate) < target_distance_nm:
+                low_distance_nm = middle_distance_nm
+            else:
+                high_distance_nm = middle_distance_nm
+        spawn_position = position_at_distance(
+            first_position, (low_distance_nm + high_distance_nm) / 2,
+            outbound_bearing,
+        )
+
+    heading_degrees = initial_bearing(spawn_position, first_position)
+    heading_units = round(heading_degrees * 4096 / 360) % 4096
+    return spawn_position, heading_units
 
 
 def flight_initial_position(block: list[str]) -> tuple[float, float]:
@@ -776,14 +889,15 @@ def generate_scenario(
             raise ValueError("Do wygenerowania non-RNAV potrzebne są 3 profile RNAV.")
         non_rnav_position = random.randrange(3, arrival_count)
 
+    arrival_distance_nm = random.uniform(
+        FIRST_ARRIVAL_MIN_DISTANCE_NM, FIRST_ARRIVAL_MAX_DISTANCE_NM
+    )
     profile_order: list[int] = []
     rnav_arrival_count = 0
     for index in range(arrival_count):
-        start_minute = max(0, index - 1) * interval
         if index == non_rnav_position:
             profile = random.choice(non_rnav_arrivals)
             profile = set_flight_plan_level(profile, random.choice((11000, 12000)))
-            spawn_position = random_spawn_position(AIRPORT_POSITION, 60, 70)
         else:
             if (
                 not profile_order
@@ -792,26 +906,23 @@ def generate_scenario(
                 profile_order = shuffled_profile_order(rnav_arrivals)
             profile_index = profile_order[rnav_arrival_count % len(profile_order)]
             profile = rnav_arrivals[profile_index]
-            if index == 0:
-                bearing = initial_bearing(
-                    AIRPORT_POSITION, flight_initial_position(profile)
-                )
-                spawn_position = random_spawn_position(
-                    AIRPORT_POSITION,
-                    FIRST_ARRIVAL_MIN_DISTANCE_NM,
-                    FIRST_ARRIVAL_MAX_DISTANCE_NM,
-                    bearing,
-                )
-            else:
-                spawn_position = None
             rnav_arrival_count += 1
+        profile = set_arrival_plan_route_to_entry(profile)
+        if index:
+            arrival_distance_nm += (
+                flight_plan_speed_knots(profile) * interval / 60
+            )
+        spawn_position, spawn_heading = arrival_spawn_position(
+            profile, arrival_distance_nm
+        )
         generated_flights["arrivals"].append(
             make_flight(
                 profile,
-                start_minute,
+                0,
                 used_callsigns,
                 used_squawks,
                 spawn_position,
+                spawn_heading,
             )
         )
 
