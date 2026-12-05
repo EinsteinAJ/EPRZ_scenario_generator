@@ -13,6 +13,10 @@ AIRPORT_POSITION = (50.1096044, 22.0458544)
 # The current EPWW sector's EPRZ TMA OUT contour reaches about 43 NM from EPRZ.
 FIRST_ARRIVAL_MIN_DISTANCE_NM = 47
 FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
+NON_RNAV_MIN_DISTANCE_NM = 67
+NON_RNAV_MAX_DISTANCE_NM = 73
+NON_RNAV_MIN_BEARING_DEGREES = 70
+NON_RNAV_MAX_BEARING_DEGREES = 110
 ARRIVAL_ROUTE_POINTS = {
     "ARTOB": (49.844167, 21.348056),
     "ETITI": (50.395833, 21.219722),
@@ -440,6 +444,18 @@ def arrival_spawn_position(
     heading_degrees = initial_bearing(spawn_position, first_position)
     heading_units = round(heading_degrees * 4096 / 360) % 4096
     return spawn_position, heading_units
+
+
+def non_rnav_spawn_position() -> tuple[tuple[float, float], int]:
+    distance = random.uniform(NON_RNAV_MIN_DISTANCE_NM, NON_RNAV_MAX_DISTANCE_NM)
+    bearing = random.uniform(
+        NON_RNAV_MIN_BEARING_DEGREES, NON_RNAV_MAX_BEARING_DEGREES
+    )
+    position = position_at_distance(AIRPORT_POSITION, distance, bearing)
+    heading = round(
+        initial_bearing(position, ARRIVAL_ROUTE_POINTS["RSW"]) * 4096 / 360
+    ) % 4096
+    return position, heading
 
 
 def flight_initial_position(block: list[str]) -> tuple[float, float]:
@@ -898,6 +914,7 @@ def generate_scenario(
         if index == non_rnav_position:
             profile = random.choice(non_rnav_arrivals)
             profile = set_flight_plan_level(profile, random.choice((11000, 12000)))
+            spawn_position, spawn_heading = non_rnav_spawn_position()
         else:
             if (
                 not profile_order
@@ -906,15 +923,15 @@ def generate_scenario(
                 profile_order = shuffled_profile_order(rnav_arrivals)
             profile_index = profile_order[rnav_arrival_count % len(profile_order)]
             profile = rnav_arrivals[profile_index]
+            if rnav_arrival_count:
+                arrival_distance_nm += (
+                    flight_plan_speed_knots(profile) * interval / 60
+                )
+            spawn_position, spawn_heading = arrival_spawn_position(
+                profile, arrival_distance_nm
+            )
             rnav_arrival_count += 1
         profile = set_arrival_plan_route_to_entry(profile)
-        if index:
-            arrival_distance_nm += (
-                flight_plan_speed_knots(profile) * interval / 60
-            )
-        spawn_position, spawn_heading = arrival_spawn_position(
-            profile, arrival_distance_nm
-        )
         generated_flights["arrivals"].append(
             make_flight(
                 profile,
