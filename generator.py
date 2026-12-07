@@ -13,6 +13,35 @@ AIRPORT_POSITION = (50.1096044, 22.0458544)
 # The current EPWW sector's EPRZ TMA OUT contour reaches about 43 NM from EPRZ.
 FIRST_ARRIVAL_MIN_DISTANCE_NM = 47
 FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
+NON_RNAV_MIN_DISTANCE_NM = 20
+NON_RNAV_MAX_DISTANCE_NM = 40
+NON_RNAV_QUEUE_CLEARANCE_DEGREES = 15
+RNAV_QUEUE_ENTRY_POINTS = ("ARTOB", "ETITI", "LUXAR", "VELAX")
+EPRZ_TMA_OUTLINE = (
+    (50.376944, 21.753611),
+    (50.488889, 22.520556),
+    (50.426389, 22.690833),
+    (50.347500, 22.798611),
+    (49.960442, 23.141408),
+    (49.888333, 23.058333),
+    (49.802541, 22.950439),
+    (49.819444, 22.526667),
+    (49.842222, 21.428889),
+    (49.846944, 21.218889),
+    (49.907778, 21.175833),
+    (50.172500, 20.986389),
+    (50.307222, 21.076667),
+    (50.440833, 21.292500),
+    (50.435000, 21.334167),
+)
+ARRIVAL_ROUTE_POINTS = {
+    "ARTOB": (49.844167, 21.348056),
+    "ETITI": (50.395833, 21.219722),
+    "LUXAR": (49.930000, 21.175278),
+    "NIDIP": (50.290556, 21.612778),
+    "RSW": (50.108611, 22.134028),
+    "VELAX": (50.488889, 22.520556),
+}
 AIRPORT_LONGITUDES = {
     "EPRZ": 22.019,
     "EGSS": 0.235,
@@ -20,8 +49,10 @@ AIRPORT_LONGITUDES = {
     "EDDM": 11.786,
     "EPWA": 20.967,
     "RKSI": 126.451,
+    "EPGD": 18.275,
+    "HESH": 34.23,
+    "LIBR": 17.95,
 }
-AIRLINE_PREFIXES = ("LOT", "RYR", "WZZ", "DLH", "SEU", "BAW")
 AIRCRAFT_CODE_CATEGORIES = {
     "B738": "C",
     "B739": "C",
@@ -34,6 +65,16 @@ AIRCRAFT_CODE_CATEGORIES = {
     "B788": "E",
     "B773": "E",
     "B779": "F",
+}
+AIRLINE_AIRCRAFT_TYPES = {
+    "LOT": frozenset({"B738", "B788", "E170", "E195"}),
+    "RYR": frozenset({"B738"}),
+    "WZZ": frozenset({"A20N", "A21N", "A320", "A321"}),
+    "DLH": frozenset({"B744", "CRJ9"}),
+    "SEU": frozenset({"B738"}),
+    "BAW": frozenset({"B773", "B788"}),
+    "CVK": frozenset({"AN12"}),
+    "GTI": frozenset({"B744", "B763"}),
 }
 PARKING_STANDS = (
     ("APRON3-1", 50.1143194, 22.0278944, "D", 0),
@@ -71,28 +112,25 @@ HOLDING:RZ712:83:-1
 HOLDING:RZ441:271:-1
 HOLDING:RZ469:180:-1
 HOLDING:RSW:264:1
+HOLDING:ETITI:264:1
+HOLDING:VELAX:264:1
+HOLDING:LUMEQ:264:1
+HOLDING:LUXAR:264:1
+HOLDING:GOVRI:264:1
+HOLDING:ARTOB:264:1
 
 PSEUDOPILOT:ALL
 CONTROLLER:EPRZ_X_TWR:126.805
 PSEUDOPILOT:ALL
-CONTROLLER:EPWW_CTR:125.450
+CONTROLLER:EPWW_ALL_CTR:125.450
 PSEUDOPILOT:ALL
-CONTROLLER:EPWW_J_CTR:124.625
+CONTROLLER:EPWW_S_CTR:123.625
 
 PSEUDOPILOT:ALL
 @N:RYR57CF:0000:1:50.1141702:22.0233220:700:0:0:0
 $FPRYR57CF:*A:I:B738/M:420:EPRZ:0925::38000:EGSS:00:00:0:0::/V:GOVRI T738 DINOV DCT NAROX DCT TADUV DCT KUMER DCT NOGRO M40 RINIS
 SIMDATA:RYR57CF:*:*:20:1:0.010
 $ROUTE:RZ601 RZ623 GOVRI ORTEB XEVLU LUVOD ORSOX NUMBA OMFOL OLMUK DINOV NAROX TADUV KUMER NOGRO LUSOR RINIS
-DELAY:1:2
-REQALT::28000
-INITIALPSEUDOPILOT:EPRZ_X_TWR
-
-PSEUDOPILOT:ALL
-@N:CVK7060:0000:1:50.1121025:22.0286085:700:0:988:0
-$FPCVK7060:*A:I:AN12/M:420:EPRZ:1200::28000:EDDB:00:00:0:0::/V:ETITI DCT KURON DCT BAREX DCT VAGON T205 NUKRO NUK24L
-SIMDATA:CVK7060:*:*:20:1:0.010
-$ROUTE:RZ601 RZ623 ETITI KURON BAREX VAGON SOVAM DIMEX LOLKO EVGAG GOVEN NUKRO
 DELAY:1:2
 REQALT::28000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
@@ -107,30 +145,21 @@ REQALT::28000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
-@N:SEU7554:4501:1:48.9519448:21.2178331:15000:0:60:0
-$FPSEU7554:*A:I:B738/M:420:HESH:::36000:EPRZ:00:00:0:0::/V:DCT SHM L677 CVO A16 RASDA M855 TOMBI UA16 AYT UQ26 TUDBU DCT UPAMA DCT BADOR DCT KENIN DCT ROBTU DCT ARTOB
-SIMDATA:SEU7554:*:*:20:1:0.010
-$ROUTE:ARTOB RZ729 RZ728 RZ731 RINLI RZ744 RZ778 RZW40 ILS27
+@N:CVK7060:0000:1:50.1121025:22.0286085:700:0:988:0
+$FPCVK7060:*A:I:AN12/M:420:EPRZ:1200::28000:EDDB:00:00:0:0::/V:ETITI DCT KURON DCT BAREX DCT VAGON T205 NUKRO NUK24L
+SIMDATA:CVK7060:*:*:20:1:0.010
+$ROUTE:RZ601 RZ623 ETITI KURON BAREX VAGON SOVAM DIMEX LOLKO EVGAG GOVEN NUKRO
 DELAY:1:2
-REQALT:ARTOB:15000
+REQALT::28000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
-@N:LOT4YC:4502:1:51.1176128:21.9867958:15000:0:1724:0
-$FPLOT4YC:*A:I:E195/M:420:EPWA:::25000:EPRZ:00:00:0:0::/V:XIMBA DCT VELAX
-SIMDATA:LOT4YC:*:*:20:1:0.010
-$ROUTE:VELAX RZ749 RZ751 LODVE RZ744 RZ778 RZW40 ILS27
+@N:LOT3516:0000:1:50.1121025:22.0286085:700:0:988:0
+$FPLOT3516:*A:I:B738/M:420:EPRZ:1200::24000:EPGD:00:00:0:0::/V:N0326F240 ETITI DCT RILAB DCT OSLOG/N0302F120
+SIMDATA:LOT3516:*:*:20:1:0.010
+$ROUTE:RZ601 RZ623 ETITI RILAB OSLOG
 DELAY:1:2
-REQALT:VELAX:15000
-INITIALPSEUDOPILOT:EPRZ_X_TWR
-
-PSEUDOPILOT:ALL
-@N:RYR482G:4503:1:49.8536806:20.0250742:15000:0:1040:0
-$FPRYR482G:*A:I:B738/M:420:EGSS:::37000:EPRZ:00:00:0:0::/V:CLN P44 RATLO M197 REDFA L620 TACHA DCT KUMER DCT LASIS L986 LUXAR
-SIMDATA:RYR482G:*:*:20:1:0.010
-$ROUTE:LUXAR RZ729 RZ731 RINLI RZ744 RZ778 RZW40 ILS27
-DELAY:1:2
-REQALT:LUXAR:15000
+REQALT::24000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
@@ -138,15 +167,6 @@ PSEUDOPILOT:ALL
 $FPLOT3EN:*A:I:E170/M:420:EPRZ:1100::25000:EPWA:00:00:0:0::/V:VELAX DCT LIMVI
 SIMDATA:LOT3EN:*:*:20:1:0.010
 $ROUTE:RZ601 RZ632 RZ633 VELAX LIMVI WA884 ENZAM LUWSO NIMIS REMDI AGESI TABET WA412 WA411 GOSIT WA409 WAS40 ILS11
-DELAY:1:2
-REQALT::28000
-INITIALPSEUDOPILOT:EPRZ_X_TWR
-
-PSEUDOPILOT:ALL
-@N:GTI9640:0000:1:50.1128229:22.0286543:1600:0:1092:0
-$FPGTI9640:*A:I:B744/H:420:EPRZ:1555::37000:RKSI:00:00:0:0::/V:LUMEQ DCT PODAN DCT ROBTU DCT KENIN DCT KARIL DCT
-SIMDATA:GTI9640:*:*:20:1:0.010
-$ROUTE:RZ601 RZ642 RZ643 RZ644 LUMEQ PODAN ROBTU KENIN
 DELAY:1:2
 REQALT::28000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
@@ -161,13 +181,67 @@ REQALT::28000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
-@N:DLH6YN:4505:1:50.9671144:20.3182447:15000:0:1532:0
+@N:GTI9640:0000:1:50.1128229:22.0286543:1600:0:1092:0
+$FPGTI9640:*A:I:B744/H:420:EPRZ:1555::37000:RKSI:00:00:0:0::/V:LUMEQ DCT PODAN DCT ROBTU DCT KENIN DCT KARIL DCT
+SIMDATA:GTI9640:*:*:20:1:0.010
+$ROUTE:RZ601 RZ642 RZ643 RZ644 LUMEQ PODAN ROBTU KENIN
+DELAY:1:2
+REQALT::28000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:SEU7551:0000:1:50.1128229:22.0286543:1600:0:1092:0
+$FPSEU7551:*A:I:B738/M:420:EPRZ:1555::33000:HESH:00:00:0:0::/V:N0401F330 LUMEQ DCT PODAN DCT ROBTU DCT KENIN/N0425F370 DCT BADOR DCT LOMOS DCT NIKTI DCT MES DCT KUMBI L612 BLT Y851 SISIK V603 ALSOB
+SIMDATA:SEU7551:*:*:20:1:0.010
+$ROUTE:RZ601 RZ642 RZ643 RZ644 LUMEQ PODAN ROBTU KENIN BADOR LOMOS
+DELAY:1:2
+REQALT::33000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:RYR751:0000:1:50.1128229:22.0286543:1600:0:1092:0
+$FPRYR751:*A:I:B738/M:420:EPRZ:1555::24000:LIBR:00:00:0:0::/V:LUXAR DCT LENOV R53 SLC A42 NIT L616 ALAMU DCT SIVLA DCT MADOS DCT BEVIS Z748 TROTA
+SIMDATA:RYR751:*:*:20:1:0.010
+$ROUTE:RZ601 RZ623 LUXAR LENOV
+DELAY:1:2
+REQALT::24000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:SEU7554:4501:1:48.9519448:21.2178331:16000:0:60:0
+$FPSEU7554:*A:I:B738/M:420:HESH:::36000:EPRZ:00:00:0:0::/V:DCT SHM L677 CVO A16 RASDA M855 TOMBI UA16 AYT UQ26 TUDBU DCT UPAMA DCT BADOR DCT KENIN DCT ROBTU DCT ARTOB
+SIMDATA:SEU7554:*:*:20:1:0.010
+$ROUTE:ARTOB RZ729 RZ728 RZ731 RINLI RZ744 RZ778 RZW40 ILS27
+DELAY:1:2
+REQALT:ARTOB:16000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:LOT4YC:4502:1:51.1176128:21.9867958:16000:0:1724:0
+$FPLOT4YC:*A:I:E195/M:420:EPWA:::25000:EPRZ:00:00:0:0::/V:XIMBA DCT VELAX
+SIMDATA:LOT4YC:*:*:20:1:0.010
+$ROUTE:VELAX RZ749 RZ751 LODVE RZ744 RZ778 RZW40 ILS27
+DELAY:1:2
+REQALT:VELAX:16000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:RYR482G:4503:1:49.8536806:20.0250742:16000:0:1040:0
+$FPRYR482G:*A:I:B738/M:420:EGSS:::37000:EPRZ:00:00:0:0::/V:CLN P44 RATLO M197 REDFA L620 TACHA DCT KUMER DCT LASIS L986 LUXAR
+SIMDATA:RYR482G:*:*:20:1:0.010
+$ROUTE:LUXAR RZ729 RZ731 RINLI RZ744 RZ778 RZW40 ILS27
+DELAY:1:2
+REQALT:LUXAR:16000
+INITIALPSEUDOPILOT:EPRZ_X_TWR
+
+PSEUDOPILOT:ALL
+@N:DLH6YN:4505:1:50.9671144:20.3182447:16000:0:1532:0
 $FPDLH6YN:*A:I:CRJ9/M:420:EDDM:::35000:EPRZ:00:00:0:0::/V:ETITI
 SIMDATA:DLH6YN:*:*:20:1:0.010
 $ROUTE:ETITI NIDIP RZ711 RZ712 RZ706 GIFIV RZ744 RZ778 RZW40 ILS27
 START:8
 DELAY:1:2
-REQALT:LUXAR:15000
+REQALT:LUXAR:16000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
@@ -181,13 +255,13 @@ REQALT:RSW:12000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 
 PSEUDOPILOT:ALL
-@N:LOT2LK:4507:1:50.9429289:20.6579049:15000:0:1668:0
+@N:LOT2LK:4507:1:50.9429289:20.6579049:16000:0:1668:0
 $FPLOT2LK:*A:I:E195/M:420:EPWA:::25000:EPRZ:00:00:0:0::/V:EVINA DCT ETITI
 SIMDATA:LOT2LK:*:*:20:1:0.010
 $ROUTE:ETITI NIDIP RZ711 RZ712 RZ706 GIFIV RZ744 RZ778 RZW40 ILS27
 START:5
 DELAY:1:2
-REQALT:VELAX:15000
+REQALT:VELAX:16000
 INITIALPSEUDOPILOT:EPRZ_X_TWR
 """
 
@@ -237,6 +311,24 @@ def flight_plan_aircraft_type(block: list[str]) -> str | None:
             fields = line.split(":")
             return fields[3] if len(fields) > 3 else None
     return None
+
+
+def flight_plan_speed_knots(block: list[str]) -> int:
+    for line in block:
+        if line.startswith("$FP"):
+            fields = line.split(":")
+            if len(fields) <= 4:
+                raise ValueError("Plan lotu nie zawiera prędkości samolotu.")
+            try:
+                speed = int(fields[4])
+            except ValueError as error:
+                raise ValueError(
+                    f"Nieprawidłowa prędkość w planie lotu: {fields[4]}."
+                ) from error
+            if speed <= 0:
+                raise ValueError("Prędkość samolotu w planie lotu musi być dodatnia.")
+            return speed
+    raise ValueError("Blok lotu nie zawiera planu lotu.")
 
 
 def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
@@ -327,6 +419,210 @@ def initial_bearing(
         - math.sin(latitude1) * math.cos(latitude2) * math.cos(longitude_difference)
     )
     return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def flight_route_points(block: list[str]) -> list[str]:
+    for line in block:
+        if line.startswith("$ROUTE:"):
+            return line.partition(":")[2].split()
+    raise ValueError("Blok lotu nie zawiera trasy.")
+
+
+def set_arrival_plan_route_to_entry(block: list[str]) -> list[str]:
+    route_points = flight_route_points(block)
+    if not route_points:
+        raise ValueError("Trasa przylotu nie zawiera punktu wlotowego do TMA.")
+
+    result = list(block)
+    for index, line in enumerate(result):
+        if not line.startswith("$FP"):
+            continue
+        prefix, separator, _ = line.partition(":/V:")
+        if not separator:
+            raise ValueError("Plan lotu przylotu nie zawiera pola trasy /V.")
+        result[index] = f"{prefix}:/V:DCT {route_points[0]}"
+        return result
+    raise ValueError("Blok przylotu nie zawiera planu lotu.")
+
+
+def distance_nm(
+    origin: tuple[float, float], destination: tuple[float, float]
+) -> float:
+    latitude1, longitude1 = map(math.radians, origin)
+    latitude2, longitude2 = map(math.radians, destination)
+    latitude_difference = latitude2 - latitude1
+    longitude_difference = longitude2 - longitude1
+    haversine = (
+        math.sin(latitude_difference / 2) ** 2
+        + math.cos(latitude1)
+        * math.cos(latitude2)
+        * math.sin(longitude_difference / 2) ** 2
+    )
+    return 2 * 3440.065 * math.asin(math.sqrt(haversine))
+
+
+def local_nm_coordinates(position: tuple[float, float]) -> tuple[float, float]:
+    latitude_scale = 60
+    longitude_scale = 60 * math.cos(math.radians(AIRPORT_POSITION[0]))
+    return (
+        (position[1] - AIRPORT_POSITION[1]) * longitude_scale,
+        (position[0] - AIRPORT_POSITION[0]) * latitude_scale,
+    )
+
+
+def point_inside_eprz_tma(position: tuple[float, float]) -> bool:
+    point_x, point_y = local_nm_coordinates(position)
+    outline = [local_nm_coordinates(vertex) for vertex in EPRZ_TMA_OUTLINE]
+    inside = False
+    previous_x, previous_y = outline[-1]
+    for current_x, current_y in outline:
+        if (current_y > point_y) != (previous_y > point_y):
+            crossing_x = (
+                (previous_x - current_x)
+                * (point_y - current_y)
+                / (previous_y - current_y)
+                + current_x
+            )
+            if point_x < crossing_x:
+                inside = not inside
+        previous_x, previous_y = current_x, current_y
+    return inside
+
+
+def distance_to_eprz_tma_nm(position: tuple[float, float]) -> float:
+    point_x, point_y = local_nm_coordinates(position)
+    outline = [local_nm_coordinates(vertex) for vertex in EPRZ_TMA_OUTLINE]
+    minimum_distance = math.inf
+    for index, start in enumerate(outline):
+        end = outline[(index + 1) % len(outline)]
+        segment_x = end[0] - start[0]
+        segment_y = end[1] - start[1]
+        segment_length_squared = segment_x**2 + segment_y**2
+        fraction = (
+            (point_x - start[0]) * segment_x
+            + (point_y - start[1]) * segment_y
+        ) / segment_length_squared
+        fraction = min(1.0, max(0.0, fraction))
+        closest_x = start[0] + fraction * segment_x
+        closest_y = start[1] + fraction * segment_y
+        minimum_distance = min(
+            minimum_distance,
+            math.hypot(point_x - closest_x, point_y - closest_y),
+        )
+    return minimum_distance
+
+
+def position_at_tma_clearance(
+    bearing_degrees: float, clearance_nm: float
+) -> tuple[float, float]:
+    if not point_inside_eprz_tma(AIRPORT_POSITION):
+        raise ValueError("Lotnisko EPRZ musi leżeć wewnątrz konturu TMA.")
+
+    previous_radius = 0.0
+    outside_radius = None
+    for step in range(1, 241):
+        radius = step * 0.5
+        position = position_at_distance(AIRPORT_POSITION, radius, bearing_degrees)
+        if not point_inside_eprz_tma(position):
+            outside_radius = radius
+            break
+        previous_radius = radius
+    if outside_radius is None:
+        raise ValueError("Nie znaleziono przecięcia kierunku z granicą TMA EPRZ.")
+
+    low_radius = previous_radius
+    high_radius = outside_radius + clearance_nm + 5
+    high_position = position_at_distance(
+        AIRPORT_POSITION, high_radius, bearing_degrees
+    )
+    while distance_to_eprz_tma_nm(high_position) < clearance_nm:
+        high_radius += clearance_nm
+        high_position = position_at_distance(
+            AIRPORT_POSITION, high_radius, bearing_degrees
+        )
+
+    for _ in range(40):
+        middle_radius = (low_radius + high_radius) / 2
+        position = position_at_distance(
+            AIRPORT_POSITION, middle_radius, bearing_degrees
+        )
+        if (
+            point_inside_eprz_tma(position)
+            or distance_to_eprz_tma_nm(position) < clearance_nm
+        ):
+            low_radius = middle_radius
+        else:
+            high_radius = middle_radius
+    return position_at_distance(AIRPORT_POSITION, high_radius, bearing_degrees)
+
+
+def arrival_spawn_position(
+    profile: list[str], target_distance_nm: float
+) -> tuple[tuple[float, float], int]:
+    route_points = flight_route_points(profile)
+    first_point = route_points[0]
+    if first_point not in ARRIVAL_ROUTE_POINTS:
+        original_position = flight_initial_position(profile)
+        bearing = initial_bearing(AIRPORT_POSITION, original_position)
+        spawn_position = position_at_distance(
+            AIRPORT_POSITION, target_distance_nm, bearing
+        )
+        heading = round(((bearing + 180) % 360) * 4096 / 360) % 4096
+        return spawn_position, heading
+    first_position = ARRIVAL_ROUTE_POINTS[first_point]
+    next_position = (
+        ARRIVAL_ROUTE_POINTS[route_points[1]]
+        if len(route_points) > 1 and route_points[1] in ARRIVAL_ROUTE_POINTS
+        else AIRPORT_POSITION
+    )
+    inbound_bearing = initial_bearing(first_position, next_position)
+    outbound_bearing = (inbound_bearing + 180) % 360
+    if distance_nm(AIRPORT_POSITION, first_position) >= target_distance_nm:
+        spawn_position = first_position
+    else:
+        low_distance_nm = 0.0
+        high_distance_nm = target_distance_nm * 2
+        for _ in range(40):
+            middle_distance_nm = (low_distance_nm + high_distance_nm) / 2
+            candidate = position_at_distance(
+                first_position, middle_distance_nm, outbound_bearing
+            )
+            if distance_nm(AIRPORT_POSITION, candidate) < target_distance_nm:
+                low_distance_nm = middle_distance_nm
+            else:
+                high_distance_nm = middle_distance_nm
+        spawn_position = position_at_distance(
+            first_position, (low_distance_nm + high_distance_nm) / 2,
+            outbound_bearing,
+        )
+
+    heading_degrees = initial_bearing(spawn_position, first_position)
+    heading_units = round(heading_degrees * 4096 / 360) % 4096
+    return spawn_position, heading_units
+
+
+def non_rnav_spawn_position() -> tuple[tuple[float, float], int]:
+    queue_bearings = [
+        initial_bearing(AIRPORT_POSITION, ARRIVAL_ROUTE_POINTS[point])
+        for point in RNAV_QUEUE_ENTRY_POINTS
+    ]
+    while True:
+        bearing = random.uniform(0, 360)
+        if all(
+            abs((bearing - queue_bearing + 180) % 360 - 180)
+            >= NON_RNAV_QUEUE_CLEARANCE_DEGREES
+            for queue_bearing in queue_bearings
+        ):
+            break
+
+    bearing = random.uniform(0, 360)
+    distance = random.uniform(NON_RNAV_MIN_DISTANCE_NM, NON_RNAV_MAX_DISTANCE_NM)
+    position = position_at_tma_clearance(bearing, distance)
+
+    heading = round(
+        initial_bearing(position, ARRIVAL_ROUTE_POINTS["RSW"]) * 4096 / 360
+    ) % 4096
+    return position, heading
 
 
 def flight_initial_position(block: list[str]) -> tuple[float, float]:
@@ -506,19 +802,36 @@ def scenario_output_paths(output_path: Path, scenario_count: int) -> list[Path]:
 
 
 def next_callsign(used: set[str], aircraft_type: str | None) -> str:
-    while True:
-        if aircraft_type == "PA34/L":
+    if aircraft_type == "PA34/L":
+        while True:
             callsign = "SP" + "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=3))
+            if callsign not in used:
+                used.add(callsign)
+                return callsign
+
+    if aircraft_type is None:
+        raise ValueError("Nie można dobrać callsignu bez typu samolotu.")
+    aircraft_code = aircraft_type.split("/", 1)[0]
+    compatible_airlines = [
+        prefix
+        for prefix, supported_types in AIRLINE_AIRCRAFT_TYPES.items()
+        if aircraft_code in supported_types
+    ]
+    if not compatible_airlines:
+        raise ValueError(
+            f"Brak realistycznego callsignu dla typu samolotu {aircraft_code}."
+        )
+
+    while True:
+        prefix = random.choice(compatible_airlines)
+        suffix_style = random.randrange(3)
+        if suffix_style == 0:
+            suffix = f"{random.randint(100, 999)}"
+        elif suffix_style == 1:
+            suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
         else:
-            prefix = random.choice(AIRLINE_PREFIXES)
-            suffix_style = random.randrange(3)
-            if suffix_style == 0:
-                suffix = f"{random.randint(100, 999)}"
-            elif suffix_style == 1:
-                suffix = f"{random.randint(1, 9)}{''.join(random.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ', k=2))}"
-            else:
-                suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
-            callsign = prefix + suffix
+            suffix = f"{random.randint(10, 99)}{random.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
+        callsign = prefix + suffix
         if callsign not in used:
             used.add(callsign)
             return callsign
@@ -776,14 +1089,16 @@ def generate_scenario(
             raise ValueError("Do wygenerowania non-RNAV potrzebne są 3 profile RNAV.")
         non_rnav_position = random.randrange(3, arrival_count)
 
+    arrival_distance_nm = random.uniform(
+        FIRST_ARRIVAL_MIN_DISTANCE_NM, FIRST_ARRIVAL_MAX_DISTANCE_NM
+    )
     profile_order: list[int] = []
     rnav_arrival_count = 0
     for index in range(arrival_count):
-        start_minute = max(0, index - 1) * interval
         if index == non_rnav_position:
             profile = random.choice(non_rnav_arrivals)
             profile = set_flight_plan_level(profile, random.choice((11000, 12000)))
-            spawn_position = random_spawn_position(AIRPORT_POSITION, 60, 70)
+            spawn_position, spawn_heading = non_rnav_spawn_position()
         else:
             if (
                 not profile_order
@@ -792,26 +1107,23 @@ def generate_scenario(
                 profile_order = shuffled_profile_order(rnav_arrivals)
             profile_index = profile_order[rnav_arrival_count % len(profile_order)]
             profile = rnav_arrivals[profile_index]
-            if index == 0:
-                bearing = initial_bearing(
-                    AIRPORT_POSITION, flight_initial_position(profile)
+            if rnav_arrival_count:
+                arrival_distance_nm += (
+                    flight_plan_speed_knots(profile) * interval / 60
                 )
-                spawn_position = random_spawn_position(
-                    AIRPORT_POSITION,
-                    FIRST_ARRIVAL_MIN_DISTANCE_NM,
-                    FIRST_ARRIVAL_MAX_DISTANCE_NM,
-                    bearing,
-                )
-            else:
-                spawn_position = None
+            spawn_position, spawn_heading = arrival_spawn_position(
+                profile, arrival_distance_nm
+            )
             rnav_arrival_count += 1
+        profile = set_arrival_plan_route_to_entry(profile)
         generated_flights["arrivals"].append(
             make_flight(
                 profile,
-                start_minute,
+                0,
                 used_callsigns,
                 used_squawks,
                 spawn_position,
+                spawn_heading,
             )
         )
 
@@ -896,7 +1208,8 @@ def run_gui() -> None:
     frame = ttk.Frame(root, padding=16)
     frame.grid(sticky="nsew")
 
-    arrivals_var = tk.StringVar(value="6")
+    #domyślne ustawienia
+    arrivals_var = tk.StringVar(value="6")  
     interval_var = tk.StringVar(value="3")
     departures_var = tk.StringVar(value="7")
     wrong_level_probability_var = tk.StringVar(value="0")
@@ -1071,12 +1384,10 @@ def main() -> None:
         arrival_count = prompt_integer("Liczba przylotów", 6, 0)
     interval = args.interval
     if interval is None:
-        interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
-        interval = prompt_integer("Odstęp między przylotami (minuty)", 3, 1)
+        interval = prompt_integer("Odstęp między przylotami (minuty)", 7, 1)
     departure_count = args.departures
     if departure_count is None:
-        departure_count = prompt_integer("Liczba odlotów", 7, 0)
-        departure_count = prompt_integer("Liczba odlotów", 7, 0)
+        departure_count = prompt_integer("Liczba odlotów", 2, 0)
     wrong_level_probability = args.wrong_level_probability
     if wrong_level_probability is None:
         wrong_level_probability = prompt_integer(
