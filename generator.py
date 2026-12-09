@@ -1,5 +1,3 @@
-"""Generate a Sweatbox scenario with a chosen number and spacing of arrivals."""
-
 import argparse
 import math
 import random
@@ -16,7 +14,48 @@ FIRST_ARRIVAL_MAX_DISTANCE_NM = 52
 NON_RNAV_MIN_DISTANCE_NM = 20
 NON_RNAV_MAX_DISTANCE_NM = 40
 NON_RNAV_QUEUE_CLEARANCE_DEGREES = 15
+RNAV_MIN_ALTITUDE_FT = 15000
+RNAV_MAX_ALTITUDE_FT = 36000
+RNAV_ALTITUDE_STEP_FT = 1000
+RNAV_DIST_MIN_NM = 5.0
+RNAV_DIST_MAX_NM = 75.0
 RNAV_QUEUE_ENTRY_POINTS = ("ARTOB", "ETITI", "LUXAR", "VELAX")
+AIRCRAFT_FL_GSPD_KTS: dict[str, tuple[tuple[int, float], ...]] = {
+    "E195": (
+        (14000, 320.0),
+        (16000, 334.0),
+        (18000, 346.0),
+        (20000, 357.0),
+        (22000, 367.0),
+        (24000, 379.0),
+        (26000, 397.0),
+        (28000, 432.0),
+    ),
+    "PA34": (
+        (11000, 170.0),
+        (12000, 170.0),
+    ),
+    "B738": (
+        (14000, 330.0),
+        (16000, 350.0),
+        (18000, 361.0),
+        (20000, 372.0),
+        (22000, 380.0),
+        (24000, 400.0),
+        (26000, 432.0),
+        (28000, 464.0),
+    ),
+    "CRJ9": (
+        (14000, 341.0),
+        (16000, 354.0),
+        (18000, 365.0),
+        (20000, 376.0),
+        (22000, 417.0),
+        (24000, 445.0),
+        (26000, 452.0),
+        (28000, 467.0),
+    ),
+}
 EPRZ_TMA_OUTLINE = (
     (50.376944, 21.753611),
     (50.488889, 22.520556),
@@ -331,6 +370,36 @@ def flight_plan_speed_knots(block: list[str]) -> int:
     raise ValueError("Blok lotu nie zawiera planu lotu.")
 
 
+def interpolate_speed_from_table(
+    table: tuple[tuple[int, float], ...], altitude_ft: int
+) -> float:
+    if altitude_ft <= table[0][0]:
+        return table[0][1]
+    if altitude_ft >= table[-1][0]:
+        return table[-1][1]
+
+    for (low_alt, low_gs), (high_alt, high_gs) in zip(table, table[1:]):
+        if low_alt <= altitude_ft <= high_alt:
+            if high_alt == low_alt:
+                return high_gs
+            ratio = (altitude_ft - low_alt) / (high_alt - low_alt)
+            return low_gs + ratio * (high_gs - low_gs)
+    return table[-1][1]
+
+
+def effective_arrival_speed_knots(block: list[str], altitude_ft: int) -> float:
+    aircraft_type = flight_plan_aircraft_type(block)
+    aircraft_code = aircraft_type.split("/", 1)[0] if aircraft_type else ""
+
+    if aircraft_code in AIRCRAFT_FL_GSPD_KTS:
+        return interpolate_speed_from_table(
+            AIRCRAFT_FL_GSPD_KTS[aircraft_code], altitude_ft
+        )
+    if aircraft_code == "AN12":
+        return 250.0
+    return min(float(flight_plan_speed_knots(block)), 380.0)
+
+
 def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
     result = list(block)
     found_flight_plan = False
@@ -358,6 +427,42 @@ def set_flight_plan_level(block: list[str], flight_level: int) -> list[str]:
 
     if not found_flight_plan:
         raise ValueError("Blok lotu nie zawiera planu lotu.")
+    if not found_aircraft_state:
+        raise ValueError("Blok lotu nie zawiera wysokości początkowej samolotu.")
+    return result
+
+
+def arrival_altitude_for_distance_nm(distance_to_entry_nm: float) -> int:
+    if distance_to_entry_nm <= RNAV_DIST_MIN_NM:
+        altitude = RNAV_MIN_ALTITUDE_FT
+    elif distance_to_entry_nm >= RNAV_DIST_MAX_NM:
+        altitude = RNAV_MAX_ALTITUDE_FT
+    else:
+        ratio = (distance_to_entry_nm - RNAV_DIST_MIN_NM) / (
+            RNAV_DIST_MAX_NM - RNAV_DIST_MIN_NM
+        )
+        raw_altitude = RNAV_MIN_ALTITUDE_FT + ratio * (
+            RNAV_MAX_ALTITUDE_FT - RNAV_MIN_ALTITUDE_FT
+        )
+        altitude = (
+            round(raw_altitude / RNAV_ALTITUDE_STEP_FT) * RNAV_ALTITUDE_STEP_FT
+        )
+    return max(RNAV_MIN_ALTITUDE_FT, min(RNAV_MAX_ALTITUDE_FT, int(altitude)))
+
+
+def set_rnav_arrival_level(block: list[str], flight_level_ft: int) -> list[str]:
+    result = list(block)
+    found_aircraft_state = False
+    for index, line in enumerate(result):
+        if line.startswith("@N:"):
+            fields = line.split(":")
+            if len(fields) <= 6:
+                raise ValueError("Pozycja samolotu nie zawiera aktualnej wysokości.")
+            fields[6] = str(flight_level_ft)
+            result[index] = ":".join(fields)
+            found_aircraft_state = True
+            break
+
     if not found_aircraft_state:
         raise ValueError("Blok lotu nie zawiera wysokości początkowej samolotu.")
     return result
@@ -1094,6 +1199,8 @@ def generate_scenario(
     )
     profile_order: list[int] = []
     rnav_arrival_count = 0
+    previous_rnav_profile: list[str] | None = None
+    previous_rnav_alt_ft: int | None = None
     for index in range(arrival_count):
         if index == non_rnav_position:
             profile = random.choice(non_rnav_arrivals)
@@ -1107,13 +1214,37 @@ def generate_scenario(
                 profile_order = shuffled_profile_order(rnav_arrivals)
             profile_index = profile_order[rnav_arrival_count % len(profile_order)]
             profile = rnav_arrivals[profile_index]
-            if rnav_arrival_count:
+            if (
+                rnav_arrival_count
+                and previous_rnav_profile is not None
+                and previous_rnav_alt_ft is not None
+            ):
                 arrival_distance_nm += (
-                    flight_plan_speed_knots(profile) * interval / 60
+                    effective_arrival_speed_knots(
+                        previous_rnav_profile, previous_rnav_alt_ft
+                    )
+                    * interval
+                    / 60
                 )
             spawn_position, spawn_heading = arrival_spawn_position(
                 profile, arrival_distance_nm
             )
+            route_points = flight_route_points(profile)
+            first_point = route_points[0] if route_points else None
+            if first_point in ARRIVAL_ROUTE_POINTS:
+                dist_to_entry_nm = distance_nm(
+                    spawn_position, ARRIVAL_ROUTE_POINTS[first_point]
+                )
+            else:
+                dist_to_entry_nm = (
+                    0.0
+                    if point_inside_eprz_tma(spawn_position)
+                    else distance_to_eprz_tma_nm(spawn_position)
+                )
+            arrival_alt_ft = arrival_altitude_for_distance_nm(dist_to_entry_nm)
+            profile = set_rnav_arrival_level(profile, arrival_alt_ft)
+            previous_rnav_profile = profile
+            previous_rnav_alt_ft = arrival_alt_ft
             rnav_arrival_count += 1
         profile = set_arrival_plan_route_to_entry(profile)
         generated_flights["arrivals"].append(
@@ -1158,7 +1289,6 @@ def generate_scenario(
             output_blocks.extend(generated)
 
     output_blocks = ensure_unique_squawks(output_blocks)
-    output_blocks = set_scenario_eobts(output_blocks)
     output_blocks = set_scenario_eobts(output_blocks)
     output_lines = header[:]
     for block in output_blocks:
@@ -1208,8 +1338,8 @@ def run_gui() -> None:
     frame = ttk.Frame(root, padding=16)
     frame.grid(sticky="nsew")
 
-    #domyślne ustawienia
-    arrivals_var = tk.StringVar(value="6")  
+    # domyślne ustawienia
+    arrivals_var = tk.StringVar(value="6")
     interval_var = tk.StringVar(value="3")
     departures_var = tk.StringVar(value="7")
     wrong_level_probability_var = tk.StringVar(value="0")
